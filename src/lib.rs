@@ -115,17 +115,32 @@ impl Sky {
     /// Non-blocking; the most recent values win. `flags` is a comma-separated
     /// list of visual specializers (currently `"autobank"`); unknown flags are
     /// ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the window has been closed. A craft altitude below the
+    /// ground (`z < 0.0`) is clamped up to `0.0` and still applied, but the
+    /// call returns `Err` reporting that the Z position was not valid.
     pub fn update(
         &self,
-        craft_a_location: Location,
+        mut craft_a_location: Location,
         craft_a_flags: String,
-        craft_b_location: Location,
+        mut craft_b_location: Location,
         craft_b_flags: String,
     ) -> Result<(), String> {
         self.check_open()?;
-        let mut scene = self.shared.scene.lock().unwrap();
-        scene.craft[0].update_location(craft_a_location, &craft_a_flags);
-        scene.craft[1].update_location(craft_b_location, &craft_b_flags);
+        let below_ground =
+            craft_a_location.clamp_to_ground() | craft_b_location.clamp_to_ground();
+        {
+            let mut scene = self.shared.scene.lock().unwrap();
+            scene.craft[0].update_location(craft_a_location, &craft_a_flags);
+            scene.craft[1].update_location(craft_b_location, &craft_b_flags);
+        }
+        if below_ground {
+            return Err(
+                "sky: craft Z below ground (z < 0.0) is not valid; clamped to 0.0".to_string(),
+            );
+        }
         Ok(())
     }
 
@@ -137,9 +152,21 @@ impl Sky {
     /// Once the user takes over the camera in the window (see the crate docs
     /// on the interactive fly camera), subsequent camera values are ignored;
     /// the call still succeeds.
-    pub fn render(&self, camera_location: Location) -> Result<(), String> {
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the window has been closed. A camera altitude below the
+    /// ground (`z < 0.0`) is clamped up to `0.0` and still applied, but the
+    /// call returns `Err` reporting that the Z position was not valid.
+    pub fn render(&self, mut camera_location: Location) -> Result<(), String> {
         self.check_open()?;
+        let below_ground = camera_location.clamp_to_ground();
         self.shared.scene.lock().unwrap().camera = camera_location;
+        if below_ground {
+            return Err(
+                "sky: camera Z below ground (z < 0.0) is not valid; clamped to 0.0".to_string(),
+            );
+        }
         Ok(())
     }
 
@@ -156,10 +183,12 @@ impl Sky {
     /// # Errors
     ///
     /// Returns `Err` if the window has been closed, if `size` is not finite
-    /// and positive, or if any location field is not finite.
+    /// and positive, or if any location field is not finite. A marker altitude
+    /// below the ground (`z < 0.0`) is clamped up to `0.0` and the marker is
+    /// still added, but the call returns `Err` reporting an invalid Z position.
     pub fn add_markers(
         &self,
-        positions: Vec<Location>,
+        mut positions: Vec<Location>,
         color: String,
         size: f64,
     ) -> Result<(), String> {
@@ -175,8 +204,19 @@ impl Sky {
         if !positions.iter().all(finite) {
             return Err("sky: marker locations must be finite".to_string());
         }
-        let mut scene = self.shared.scene.lock().unwrap();
-        scene.add_markers(&positions, &color, size);
+        let mut below_ground = false;
+        for loc in positions.iter_mut() {
+            below_ground |= loc.clamp_to_ground();
+        }
+        {
+            let mut scene = self.shared.scene.lock().unwrap();
+            scene.add_markers(&positions, &color, size);
+        }
+        if below_ground {
+            return Err(
+                "sky: marker Z below ground (z < 0.0) is not valid; clamped to 0.0".to_string(),
+            );
+        }
         Ok(())
     }
 

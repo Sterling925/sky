@@ -19,6 +19,25 @@ pub struct Location {
     pub r: f64,
 }
 
+impl Location {
+    /// The ground plane altitude in meters; nothing may sit below it.
+    pub(crate) const GROUND_Z: f64 = 0.0;
+
+    /// Raises altitude to the ground plane if it is below it.
+    ///
+    /// Returns `true` if `z` was below ground and had to be clamped to
+    /// [`Location::GROUND_Z`], `false` if it was already at or above ground.
+    /// A non-finite `z` (e.g. `NaN`) compares false and is left untouched.
+    pub(crate) fn clamp_to_ground(&mut self) -> bool {
+        if self.z < Self::GROUND_Z {
+            self.z = Self::GROUND_Z;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Physical characteristics of a craft.
 ///
 /// The library performs no physics simulation; these values only drive visual
@@ -142,6 +161,51 @@ fn srgb_to_linear(c: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // t1: A below-ground altitude is raised to the ground plane and the call
+    // reports that it clamped (returns true). Other fields are untouched.
+    #[test]
+    fn t1() {
+        let mut loc = Location {
+            x: 3.0,
+            y: -4.0,
+            z: -12.5,
+            p: 10.0,
+            a: 90.0,
+            r: -5.0,
+        };
+        assert!(loc.clamp_to_ground());
+        assert_eq!(loc.z, 0.0);
+        // Nothing but altitude changes.
+        assert_eq!((loc.x, loc.y, loc.p, loc.a, loc.r), (3.0, -4.0, 10.0, 90.0, -5.0));
+    }
+
+    // t2: An altitude exactly at the ground plane is already valid: it is left
+    // unchanged and the call reports no clamp (returns false).
+    #[test]
+    fn t2() {
+        let mut loc = Location { z: 0.0, ..Location::default() };
+        assert!(!loc.clamp_to_ground());
+        assert_eq!(loc.z, 0.0);
+    }
+
+    // t3: A positive (above-ground) altitude is valid and left unchanged, and
+    // the call reports no clamp (returns false).
+    #[test]
+    fn t3() {
+        let mut loc = Location { z: 42.0, ..Location::default() };
+        assert!(!loc.clamp_to_ground());
+        assert_eq!(loc.z, 42.0);
+    }
+
+    // t4: A non-finite altitude (NaN) compares false against the ground plane,
+    // so it is neither clamped nor reported; finiteness is enforced elsewhere.
+    #[test]
+    fn t4() {
+        let mut loc = Location { z: f64::NAN, ..Location::default() };
+        assert!(!loc.clamp_to_ground());
+        assert!(loc.z.is_nan());
+    }
 
     #[test]
     fn styles_parse_case_insensitively_with_dart_fallback() {

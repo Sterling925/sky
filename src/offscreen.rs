@@ -23,6 +23,14 @@ pub fn render_offscreen(
     if width == 0 || height == 0 {
         return Err("sky: offscreen size must be non-zero".to_string());
     }
+    // Nothing may be placed below the ground plane. Offscreen returns pixels
+    // xor an error, so it cannot both clamp and report; reject up front.
+    if craft_a.location.z < Location::GROUND_Z
+        || craft_b.location.z < Location::GROUND_Z
+        || camera.z < Location::GROUND_Z
+    {
+        return Err("sky: Z position below ground (z < 0.0) is not valid".to_string());
+    }
 
     let instance = GpuContext::new_instance();
     let gpu = GpuContext::new(&instance, None)?;
@@ -161,6 +169,28 @@ mod tests {
             color: "gray".to_string(),
             flags: String::new(),
         }
+    }
+
+    // t1: A craft placed below the ground plane (z < 0.0) is rejected before
+    // any GPU work, so the call returns Err on every machine (no GPU needed).
+    #[test]
+    fn t1() {
+        let mut below = distant_craft();
+        below.location.z = -1.0;
+        let ok = distant_craft();
+        let camera = Location { z: 8.0, ..Location::default() };
+        let err = render_offscreen(&below, &ok, &camera, 64, 64).unwrap_err();
+        assert!(err.contains("below ground"), "unexpected error: {err}");
+    }
+
+    // t2: A camera placed below the ground plane is likewise rejected before
+    // any GPU work.
+    #[test]
+    fn t2() {
+        let craft = distant_craft();
+        let camera = Location { z: -0.001, ..Location::default() };
+        let err = render_offscreen(&craft, &craft, &camera, 64, 64).unwrap_err();
+        assert!(err.contains("below ground"), "unexpected error: {err}");
     }
 
     /// Renders a frame with a row of large yellow arrow markers ahead of the
