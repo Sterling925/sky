@@ -21,20 +21,31 @@ fn circle(center: (f64, f64), radius: f64, period: f64, alt: f64, t: f64) -> Loc
         center.0 + radius * theta.sin(),
         center.1 + radius * theta.cos(),
     );
-    // Velocity direction of (sin, cos) parametrization -> compass azimuth.
-    let azimuth = (90.0 + theta.to_degrees() * period.signum()).rem_euclid(360.0);
+    // Velocity direction of the (sin, cos) parametrization -> compass azimuth:
+    // theta + 90 degrees clockwise, theta + 270 degrees counterclockwise.
+    let quarter = if period > 0.0 { 90.0 } else { 270.0 };
+    let azimuth = (theta.to_degrees() + quarter).rem_euclid(360.0);
     Location {
         x,
         y,
         z: alt,
         p: 0.0,
-        a: if period > 0.0 {
-            azimuth
-        } else {
-            (azimuth + 180.0).rem_euclid(360.0)
-        },
+        a: azimuth,
         r: 0.0,
     }
+}
+
+/// Location at `pos(t)` oriented along the direction of motion, so the
+/// craft's nose tracks its velocity vector. Roll is left at zero; the
+/// "autobank" flag banks the craft in turns.
+fn pointing_along(pos: &impl Fn(f64) -> (f64, f64, f64), t: f64) -> Location {
+    let dt = 1e-3;
+    let (x, y, z) = pos(t);
+    let (x2, y2, z2) = pos(t + dt);
+    let (vx, vy, vz) = ((x2 - x) / dt, (y2 - y) / dt, (z2 - z) / dt);
+    let a = vx.atan2(vy).to_degrees().rem_euclid(360.0); // compass: atan2(east, north)
+    let p = vz.atan2(vx.hypot(vy)).to_degrees();
+    Location { x, y, z, p, a, r: 0.0 }
 }
 
 fn main() -> Result<(), String> {
@@ -86,10 +97,14 @@ fn main() -> Result<(), String> {
         let mut plane_loc = circle((0.0, 90.0), 55.0, 40.0, 15.0, t);
         plane_loc.z += 3.0 * (t / 5.0).sin();
 
-        // Rocket: wider, faster, counterclockwise, climbing and diving.
-        let mut rocket_loc = circle((0.0, 130.0), 85.0, -25.0, 30.0, t);
-        rocket_loc.z += 12.0 * (t / 7.0).sin();
-        rocket_loc.p = 12.0 * (t / 7.0).cos();
+        // Rocket: wider, faster, counterclockwise, climbing and diving. Its
+        // nose is derived from the velocity of the path so it always points
+        // in the direction of motion.
+        let rocket_pos = |t: f64| {
+            let c = circle((0.0, 130.0), 85.0, -25.0, 30.0, t);
+            (c.x, c.y, c.z + 12.0 * (t / 7.0).sin())
+        };
+        let rocket_loc = pointing_along(&rocket_pos, t);
 
         // Camera on a slow dolly south of the action, looking north.
         let camera = Location {
