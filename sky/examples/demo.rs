@@ -1,0 +1,105 @@
+//! Windowed demo: two craft flying circles over the field while the caller
+//! drives the loop at ~60 Hz, exactly as a game embedding this library would.
+//!
+//! ```sh
+//! cargo run --example demo
+//! ```
+//!
+//! Close the window to exit.
+
+use std::f64::consts::TAU;
+use std::time::{Duration, Instant};
+
+use sky::{Craft, CraftMetrics, Location, Sky};
+
+/// Position/heading on a horizontal circle at time `t`. Positive `period`
+/// flies clockwise (compass-wise); negative flies counterclockwise.
+fn circle(center: (f64, f64), radius: f64, period: f64, alt: f64, t: f64) -> Location {
+    let theta = TAU * t / period;
+    let (x, y) = (
+        center.0 + radius * theta.sin(),
+        center.1 + radius * theta.cos(),
+    );
+    // Velocity direction of (sin, cos) parametrization -> compass azimuth.
+    let azimuth = (90.0 + theta.to_degrees() * period.signum()).rem_euclid(360.0);
+    Location {
+        x,
+        y,
+        z: alt,
+        p: 0.0,
+        a: if period > 0.0 {
+            azimuth
+        } else {
+            (azimuth + 180.0).rem_euclid(360.0)
+        },
+        r: 0.0,
+    }
+}
+
+fn main() -> Result<(), String> {
+    let plane = Craft {
+        location: Location { y: 80.0, z: 15.0, ..Default::default() },
+        metrics: CraftMetrics {
+            mass: 1200.0,
+            max_thrust: 9_000.0,
+            drag_coefficient: 0.03,
+            cruz_speed: 55.0,
+            rate_of_turn: 18.0,
+        },
+        name: "skyhawk".to_string(),
+        style: "plane".to_string(),
+        color: "red".to_string(),
+        flags: "autobank".to_string(),
+    };
+    let rocket = Craft {
+        location: Location { y: 120.0, z: 30.0, ..Default::default() },
+        metrics: CraftMetrics {
+            mass: 800.0,
+            max_thrust: 30_000.0,
+            drag_coefficient: 0.2,
+            cruz_speed: 90.0,
+            rate_of_turn: 12.0,
+        },
+        name: "comet".to_string(),
+        style: "rocket".to_string(),
+        color: "blue".to_string(),
+        flags: "autobank".to_string(),
+    };
+
+    println!("opening window… close it to exit");
+    let sky = Sky::new(plane, rocket)?;
+
+    let start = Instant::now();
+    loop {
+        let t = start.elapsed().as_secs_f64();
+
+        // Plane: lazy clockwise circle with a gentle altitude swell.
+        let mut plane_loc = circle((0.0, 90.0), 55.0, 40.0, 15.0, t);
+        plane_loc.z += 3.0 * (t / 5.0).sin();
+
+        // Rocket: wider, faster, counterclockwise, climbing and diving.
+        let mut rocket_loc = circle((0.0, 130.0), 85.0, -25.0, 30.0, t);
+        rocket_loc.z += 12.0 * (t / 7.0).sin();
+        rocket_loc.p = 12.0 * (t / 7.0).cos();
+
+        // Camera on a slow dolly south of the action, looking north.
+        let camera = Location {
+            x: 25.0 * (t / 20.0).sin(),
+            y: -10.0,
+            z: 10.0,
+            p: 6.0,
+            a: 0.0,
+            r: 0.0,
+        };
+
+        let updated = sky
+            .update(plane_loc, "autobank".to_string(), rocket_loc, "autobank".to_string())
+            .and_then(|_| sky.render(camera));
+        if let Err(e) = updated {
+            println!("{e}");
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    Ok(())
+}

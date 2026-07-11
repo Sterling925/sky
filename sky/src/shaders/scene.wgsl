@@ -1,0 +1,116 @@
+// Scene shader: one pipeline draws the ground and the craft, branching on
+// params.y (shading mode). Colors are linear; the sRGB target encodes them.
+
+struct Globals {
+    view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
+    camera_pos: vec3<f32>,
+    time: f32,
+    sun_dir: vec3<f32>, // unit vector pointing toward the sun
+    _pad: f32,
+};
+
+struct ModelU {
+    model: mat4x4<f32>,
+    color: vec4<f32>,
+    // x: engine glow 0..1, y: shading mode (0 = craft, 1 = grass)
+    params: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> globals: Globals;
+@group(1) @binding(0) var<uniform> obj: ModelU;
+
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) model_y: f32,
+};
+
+@vertex
+fn vs_main(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>) -> VsOut {
+    var out: VsOut;
+    let world = obj.model * vec4<f32>(pos, 1.0);
+    out.clip = globals.view_proj * world;
+    out.world_pos = world.xyz;
+    // Rigid + uniform scale, so rotating the normal by the model matrix is fine.
+    out.normal = normalize((obj.model * vec4<f32>(normal, 0.0)).xyz);
+    out.model_y = pos.y;
+    return out;
+}
+
+fn hash2(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+
+const SKY_HORIZON: vec3<f32> = vec3<f32>(0.55, 0.75, 0.95);
+
+fn grass_color(world_xy: vec2<f32>) -> vec3<f32> {
+    // Video-game field: 4 m noise cells over a faint 32 m checker.
+    let cell = floor(world_xy / 4.0);
+    let n = hash2(cell);
+    let tile = floor(world_xy / 32.0);
+    let checker = f32((i32(tile.x) + i32(tile.y)) & 1);
+    var base = mix(vec3<f32>(0.06, 0.26, 0.05), vec3<f32>(0.11, 0.38, 0.08), n);
+    return base * (1.0 + 0.12 * checker);
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let n = normalize(in.normal);
+    let diffuse = max(dot(n, globals.sun_dir), 0.0);
+    let light = 0.35 + 0.75 * diffuse;
+
+    var base: vec3<f32>;
+    if (obj.params.y > 0.5) {
+        base = grass_color(in.world_pos.xy);
+    } else {
+        base = obj.color.rgb;
+    }
+    var color = base * light;
+
+    // Engine glow: warm emissive confined to the tail (model -y), craft only.
+    if (obj.params.y < 0.5 && obj.params.x > 0.0) {
+        let tail = clamp((-in.model_y - 1.3) / 0.9, 0.0, 1.0);
+        color += vec3<f32>(1.0, 0.5, 0.15) * tail * tail * obj.params.x * 0.55;
+    }
+
+    // Distance haze toward the horizon color.
+    let dist = length(in.world_pos - globals.camera_pos);
+    let fog = 1.0 - exp(-dist / 4000.0);
+    color = mix(color, SKY_HORIZON, fog);
+
+    return vec4<f32>(color, 1.0);
+}
+
+// --- Sky background: a fullscreen triangle shaded by view direction ---
+
+struct SkyOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+};
+
+@vertex
+fn vs_sky(@builtin(vertex_index) i: u32) -> SkyOut {
+    // One triangle covering the whole screen: (-1,-1), (3,-1), (-1,3).
+    let ndc = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+    var out: SkyOut;
+    out.clip = vec4<f32>(ndc, 0.0, 1.0);
+    out.ndc = ndc;
+    return out;
+}
+
+@fragment
+fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
+    // Unproject to a world-space view ray for a pitch-correct gradient.
+    let far = globals.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
+    let dir = normalize(far.xyz / far.w - globals.camera_pos);
+
+    let zenith = vec3<f32>(0.07, 0.32, 0.77);
+    let elevation = smoothstep(0.0, 0.45, dir.z);
+    var color = mix(SKY_HORIZON, zenith, elevation);
+    // Soft sun glow.
+    let toward_sun = max(dot(dir, globals.sun_dir), 0.0);
+    color += vec3<f32>(1.0, 0.9, 0.7) * pow(toward_sun, 64.0) * 0.45;
+    return vec4<f32>(color, 1.0);
+}
