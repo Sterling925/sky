@@ -7,7 +7,7 @@
 //!
 //! Rendering runs on a dedicated background thread that owns the window, so the
 //! window stays live even if the caller stalls. The public API is fully
-//! synchronous — no async runtime is required.
+//! synchronous - no async runtime is required.
 //!
 //! ## Coordinate system
 //!
@@ -15,7 +15,7 @@
 //! Azimuth is compass degrees clockwise from true north; pitch is degrees above
 //! level; roll is degrees, right-wing-down positive.
 //!
-//! Positions are `f64` but rendered at `f32` precision — accurate to roughly
+//! Positions are `f64` but rendered at `f32` precision - accurate to roughly
 //! tens of kilometres from the origin.
 //!
 //! ## Limitations
@@ -116,7 +116,7 @@ impl Sky {
 
     /// Publishes the camera pose for the render thread's next frame.
     ///
-    /// Non-blocking; this does not synchronously draw a frame — the render
+    /// Non-blocking; this does not synchronously draw a frame - the render
     /// thread redraws continuously at the display refresh rate.
     pub fn render(&self, camera_location: Location) -> Result<(), String> {
         self.check_open()?;

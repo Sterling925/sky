@@ -1,0 +1,13 @@
+#[build]
+#target-dir = "R:\goat_win"
+
+
+[build]
+target-dir = "/media/ramdisk/sky_target"
+
+
+[profile.release]
+#codegen-units = 1
+lto = true
+
+
