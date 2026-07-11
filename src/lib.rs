@@ -37,6 +37,7 @@
 //! one event loop).
 
 mod camera;
+mod config;
 mod fly;
 mod gpu;
 mod mesh;

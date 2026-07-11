@@ -32,12 +32,13 @@ pub fn render_offscreen(
     let snapshot = shared.snapshot();
 
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    // 4x MSAA to match the window's output quality.
+    // Same MSAA count as the window, so offscreen output quality matches.
+    let samples = crate::gpu::supported_sample_count(&gpu.adapter, format, crate::config::MSAA_SAMPLES);
     let mut renderer = Renderer::new(
         &gpu.device,
         &gpu.queue,
         format,
-        4,
+        samples,
         [snapshot.craft[0].style, snapshot.craft[1].style],
     );
 
@@ -200,11 +201,13 @@ mod tests {
 
         let (width, height) = (256u32, 256u32);
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let samples =
+            crate::gpu::supported_sample_count(&gpu.adapter, format, crate::config::MSAA_SAMPLES);
         let mut renderer = Renderer::new(
             &gpu.device,
             &gpu.queue,
             format,
-            4,
+            samples,
             [snapshot.craft[0].style, snapshot.craft[1].style],
         );
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {

@@ -12,19 +12,17 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalSize};
+use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
+use crate::config;
 use crate::fly::{FlyCam, MoveKey};
 use crate::gpu::GpuContext;
 use crate::renderer::Renderer;
 use crate::shared::Shared;
-
-/// MSAA samples for the window; 4 is guaranteed for our formats.
-const WINDOW_SAMPLES: u32 = 4;
 
 type InitSender = Sender<Result<(), String>>;
 
@@ -173,7 +171,7 @@ impl Gfx {
     fn new(event_loop: &ActiveEventLoop, shared: &Shared) -> Result<Gfx, String> {
         let attrs = Window::default_attributes()
             .with_title("Sky")
-            .with_inner_size(LogicalSize::new(1280.0, 720.0));
+            .with_inner_size(PhysicalSize::new(config::WINDOW_WIDTH, config::WINDOW_HEIGHT));
         let window = Arc::new(
             event_loop
                 .create_window(attrs)
@@ -197,12 +195,14 @@ impl Gfx {
         config.present_mode = wgpu::PresentMode::Fifo; // vsync paces the loop
         surface.configure(&gpu.device, &config);
 
+        let samples =
+            crate::gpu::supported_sample_count(&gpu.adapter, config.format, config::MSAA_SAMPLES);
         let snapshot = shared.snapshot();
         let renderer = Renderer::new(
             &gpu.device,
             &gpu.queue,
             config.format,
-            WINDOW_SAMPLES,
+            samples,
             [snapshot.craft[0].style, snapshot.craft[1].style],
         );
 

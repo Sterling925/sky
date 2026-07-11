@@ -36,8 +36,16 @@ impl GpuContext {
         }))
         .map_err(|e| format!("sky: no compatible GPU adapter: {e}"))?;
 
+        // Opt into adapter-specific format features when available so higher
+        // MSAA counts (e.g. 8x) are permitted; without it wgpu caps every
+        // format at the WebGPU-guaranteed [1, 4]. Masking against the adapter's
+        // features requests it only when supported, so request_device never
+        // fails for asking for a feature this adapter lacks.
+        let required_features =
+            adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("sky-device"),
+            required_features,
             ..Default::default()
         }))
         .map_err(|e| format!("sky: failed to open GPU device: {e}"))?;
@@ -48,4 +56,20 @@ impl GpuContext {
             queue,
         })
     }
+}
+
+/// Largest supported MSAA sample count `<= desired` for `format` (minimum 1).
+///
+/// Requesting an unsupported sample count would panic at texture creation, so
+/// callers resolve their desired count through this before building targets.
+pub(crate) fn supported_sample_count(
+    adapter: &wgpu::Adapter,
+    format: wgpu::TextureFormat,
+    desired: u32,
+) -> u32 {
+    let flags = adapter.get_texture_format_features(format).flags;
+    [desired, 8, 4, 2, 1]
+        .into_iter()
+        .find(|&n| n <= desired && flags.sample_count_supported(n))
+        .unwrap_or(1)
 }
