@@ -10,6 +10,18 @@
 //! window stays live even if the caller stalls. The public API is fully
 //! synchronous - no async runtime is required.
 //!
+//! ## Interactive fly camera
+//!
+//! The user can take over the camera and fly around FPS-style, e.g. after the
+//! simulation has finished driving it. Pressing a movement key - or moving the
+//! mouse while it is captured - takes control: from then on the camera ignores
+//! [`Sky::render`] values and is flown relative to craft B's heading, so it
+//! orbits and yaws with the craft as it turns (chase-cam style).
+//!
+//! Controls: click the window to capture the mouse (Esc releases it); mouse
+//! look; `W`/`S` forward/back, `A`/`D` strafe, `Q`/`E` down/up; hold Shift to
+//! move faster.
+//!
 //! ## Coordinate system
 //!
 //! The world is right-handed ENU: `+x` east, `+y` north, `+z` up (altitude).
@@ -25,6 +37,7 @@
 //! one event loop).
 
 mod camera;
+mod fly;
 mod gpu;
 mod mesh;
 mod offscreen;
@@ -119,6 +132,10 @@ impl Sky {
     ///
     /// Non-blocking; this does not synchronously draw a frame - the render
     /// thread redraws continuously at the display refresh rate.
+    ///
+    /// Once the user takes over the camera in the window (see the crate docs
+    /// on the interactive fly camera), subsequent camera values are ignored;
+    /// the call still succeeds.
     pub fn render(&self, camera_location: Location) -> Result<(), String> {
         self.check_open()?;
         self.shared.scene.lock().unwrap().camera = camera_location;

@@ -67,7 +67,9 @@ fn main() -> Result<(), String> {
         flags: "autobank".to_string(),
     };
 
-    println!("opening window… close it to exit");
+    println!("opening window... close it to exit");
+    println!("controls: click the window to capture the mouse, Esc to release");
+    println!("  WASD move, Q/E down/up, Shift = fast; camera follows the blue rocket's heading");
     let sky = Sky::new(plane, rocket)?;
 
     let start = Instant::now();

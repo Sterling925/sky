@@ -9,13 +9,16 @@
 
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::time::Instant;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::event::WindowEvent;
+use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Window, WindowId};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{CursorGrabMode, Window, WindowId};
 
+use crate::fly::{FlyCam, MoveKey};
 use crate::gpu::GpuContext;
 use crate::renderer::Renderer;
 use crate::shared::Shared;
@@ -113,7 +116,30 @@ impl ApplicationHandler for App {
                 self.shared.set_closed();
                 event_loop.exit();
             }
+            WindowEvent::KeyboardInput { event, .. } => gfx.keyboard(&self.shared, event),
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => gfx.capture_cursor(),
+            WindowEvent::ModifiersChanged(mods) => gfx.fly.set_fast(mods.state().shift_key()),
+            WindowEvent::Focused(false) => {
+                // Key releases will not arrive while unfocused; drop the held
+                // keys and the grab so nothing keeps moving in the background.
+                gfx.release_cursor();
+                gfx.fly.clear_keys();
+            }
             _ => {}
+        }
+    }
+
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        let Some(gfx) = &mut self.gfx else { return };
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            if gfx.captured {
+                gfx.ensure_takeover(&self.shared);
+                gfx.fly.mouse_look(dx, dy);
+            }
         }
     }
 
@@ -135,6 +161,12 @@ struct Gfx {
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: Renderer,
+    /// User fly camera; overrides the caller's camera once the user takes over.
+    fly: FlyCam,
+    /// Whether the cursor is currently grabbed and hidden for mouse look.
+    captured: bool,
+    /// Time of the previous frame, for fly-camera movement integration.
+    last_frame: Instant,
 }
 
 impl Gfx {
@@ -181,7 +213,73 @@ impl Gfx {
             device: gpu.device,
             queue: gpu.queue,
             renderer,
+            fly: FlyCam::new(),
+            captured: false,
+            last_frame: Instant::now(),
         })
+    }
+
+    /// Routes a key event: Esc releases the cursor grab (the fly camera stays
+    /// active); W/S/A/D/Q/E drive the fly camera, taking it over from the
+    /// caller's camera on the first press.
+    fn keyboard(&mut self, shared: &Shared, event: KeyEvent) {
+        let PhysicalKey::Code(code) = event.physical_key else { return };
+        let pressed = event.state.is_pressed();
+        if code == KeyCode::Escape {
+            if pressed {
+                self.release_cursor();
+            }
+            return;
+        }
+        let key = match code {
+            KeyCode::KeyW => MoveKey::Forward,
+            KeyCode::KeyS => MoveKey::Back,
+            KeyCode::KeyA => MoveKey::Left,
+            KeyCode::KeyD => MoveKey::Right,
+            KeyCode::KeyQ => MoveKey::Down,
+            KeyCode::KeyE => MoveKey::Up,
+            _ => return,
+        };
+        if pressed {
+            self.ensure_takeover(shared);
+        }
+        self.fly.set_key(key, pressed);
+    }
+
+    /// On the first user input, derives the fly camera's craft-relative pose
+    /// from the camera the caller last published and craft B's location.
+    fn ensure_takeover(&mut self, shared: &Shared) {
+        if !self.fly.is_active() {
+            let snap = shared.snapshot();
+            self.fly.take_over(&snap.camera, &snap.craft[1].loc);
+        }
+    }
+
+    /// Grabs and hides the cursor so raw mouse motion drives the view.
+    fn capture_cursor(&mut self) {
+        if self.captured {
+            return;
+        }
+        let grabbed = self
+            .window
+            .set_cursor_grab(CursorGrabMode::Locked)
+            // X11 does not support Locked; Confined plus raw device deltas
+            // behaves the same for mouse look.
+            .or_else(|_| self.window.set_cursor_grab(CursorGrabMode::Confined));
+        if grabbed.is_ok() {
+            self.window.set_cursor_visible(false);
+            self.captured = true;
+        }
+    }
+
+    /// Releases the cursor grab and shows the cursor again.
+    fn release_cursor(&mut self) {
+        if !self.captured {
+            return;
+        }
+        let _ = self.window.set_cursor_grab(CursorGrabMode::None);
+        self.window.set_cursor_visible(true);
+        self.captured = false;
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -212,7 +310,16 @@ impl Gfx {
             Validation => return false,
         };
 
-        let snapshot = shared.snapshot();
+        let mut snapshot = shared.snapshot();
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_frame).as_secs_f64();
+        self.last_frame = now;
+        if self.fly.is_active() {
+            // The user has taken over: integrate movement and replace the
+            // caller's camera with the pose flown relative to craft B.
+            self.fly.step(dt);
+            snapshot.camera = self.fly.camera(&snapshot.craft[1].loc);
+        }
         let view = frame.texture.create_view(&Default::default());
         self.renderer
             .render_frame(&view, (self.config.width, self.config.height), &snapshot);
