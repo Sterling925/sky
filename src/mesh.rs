@@ -1,4 +1,5 @@
-//! Procedural, flat-shaded meshes for the ground and craft styles.
+//! Procedural, flat-shaded meshes for the ground, craft styles, and path
+//! markers.
 //!
 //! Model space: nose `+y`, up `+z`, right `+x`. Base craft are ~4 m long and
 //! get scaled per craft from its mass. Vertices are duplicated per face for
@@ -71,6 +72,46 @@ pub fn ground(half_size: f32) -> MeshData {
         Vec3::new(-h, h, 0.0),
         Vec3::Z,
     );
+    m
+}
+
+/// A unit-length 3D arrow pointing along `+y`, centered on the origin: a
+/// square shaft with a pyramid head, spanning `y = -0.5` (tail) to `y = +0.5`
+/// (tip). Markers scale this uniformly by the arrow length in meters.
+pub fn arrow() -> MeshData {
+    let mut m = MeshData::default();
+    let tail_y = -0.5;
+    let head_y = 0.2; // where the shaft ends and the head begins
+    let tip = Vec3::new(0.0, 0.5, 0.0);
+    let shaft = 0.05; // shaft half-width
+    let head = 0.12; // head half-width
+
+    // A square of corners at `y`, wound consistently around +y.
+    let ring = |half: f32, y: f32| -> [Vec3; 4] {
+        [
+            Vec3::new(-half, y, -half),
+            Vec3::new(half, y, -half),
+            Vec3::new(half, y, half),
+            Vec3::new(-half, y, half),
+        ]
+    };
+    let tail = ring(shaft, tail_y);
+    let neck = ring(shaft, head_y);
+    let base = ring(head, head_y);
+
+    // Tail cap and head base both face backward; the head base overlaps the
+    // shaft cross-section, which stays hidden inside the solid.
+    m.quad(tail[0], tail[1], tail[2], tail[3], -Vec3::Y);
+    m.quad(base[0], base[1], base[2], base[3], -Vec3::Y);
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let radial = (tail[i] + tail[j]) * Vec3::new(0.5, 0.0, 0.5);
+        // Shaft side panel.
+        m.quad(tail[i], tail[j], neck[j], neck[i], radial);
+        // Head panel up to the tip.
+        m.tri(base[i], base[j], tip, radial);
+    }
+    debug_assert_eq!(m.indices.len(), 16 * 3, "arrow triangle count");
     m
 }
 
@@ -187,6 +228,7 @@ mod tests {
             ("dart", craft(CraftStyle::Dart)),
             ("plane", craft(CraftStyle::Plane)),
             ("rocket", craft(CraftStyle::Rocket)),
+            ("arrow", arrow()),
         ]
     }
 
@@ -216,6 +258,26 @@ mod tests {
             let min_y = m.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
             assert!(max_y > 1.5, "{style:?}: nose too short ({max_y})");
             assert!(min_y < -1.5, "{style:?}: tail too short ({min_y})");
+        }
+    }
+
+    #[test]
+    fn arrow_is_unit_length_and_slim() {
+        // The marker arrow must span exactly y = -0.5..0.5 (unit length, so
+        // the instance scale equals the arrow length in meters) and stay
+        // narrow relative to its length.
+        let m = arrow();
+        let max_y = m.vertices.iter().map(|v| v.position[1]).fold(f32::MIN, f32::max);
+        let min_y = m.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
+        assert_eq!(max_y, 0.5);
+        assert_eq!(min_y, -0.5);
+        for axis in [0usize, 2] {
+            let extent = m
+                .vertices
+                .iter()
+                .map(|v| v.position[axis].abs())
+                .fold(f32::MIN, f32::max);
+            assert!(extent <= 0.15, "axis {axis} half-width {extent}");
         }
     }
 

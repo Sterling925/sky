@@ -1,5 +1,6 @@
 //! Windowed demo: two craft flying circles over the field while the caller
 //! drives the loop at ~60 Hz, exactly as a game embedding this library would.
+//! Both craft leave a trail of persistent arrow markers behind them.
 //!
 //! ```sh
 //! cargo run --example demo
@@ -70,6 +71,12 @@ fn main() -> Result<(), String> {
     let sky = Sky::new(plane, rocket)?;
 
     let start = Instant::now();
+    // Sample each craft's pose a few times a second and flush the batches to
+    // Sky every couple of seconds; the markers accumulate forever.
+    let mut plane_trail: Vec<Location> = Vec::new();
+    let mut rocket_trail: Vec<Location> = Vec::new();
+    let mut next_sample = 0.0f64;
+    let mut next_flush = 2.0f64;
     loop {
         let t = start.elapsed().as_secs_f64();
 
@@ -92,9 +99,23 @@ fn main() -> Result<(), String> {
             r: 0.0,
         };
 
-        let updated = sky
+        if t >= next_sample {
+            next_sample = t + 0.4;
+            plane_trail.push(plane_loc);
+            rocket_trail.push(rocket_loc);
+        }
+
+        let mut updated = sky
             .update(plane_loc, "autobank".to_string(), rocket_loc, "autobank".to_string())
             .and_then(|_| sky.render(camera));
+        if updated.is_ok() && t >= next_flush {
+            next_flush = t + 2.0;
+            updated = sky
+                .add_markers(std::mem::take(&mut plane_trail), "yellow".to_string(), 2.0)
+                .and_then(|_| {
+                    sky.add_markers(std::mem::take(&mut rocket_trail), "cyan".to_string(), 2.0)
+                });
+        }
         if let Err(e) = updated {
             println!("{e}");
             break;

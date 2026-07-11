@@ -83,6 +83,51 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(color, 1.0);
 }
 
+// --- Path markers: instanced arrows sharing only the globals bind group ---
+
+// Rotates v by the unit quaternion q (xyzw).
+fn quat_rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+struct MarkerOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) color: vec3<f32>,
+};
+
+@vertex
+fn vs_marker(
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    // Per-instance attributes; see MarkerInstance in shared.rs.
+    @location(2) i_pos_scale: vec4<f32>, // xyz world position, w uniform scale
+    @location(3) i_rot: vec4<f32>,       // pose quaternion, xyzw
+    @location(4) i_color: vec4<f32>,     // rgb used, w is padding
+) -> MarkerOut {
+    var out: MarkerOut;
+    let world = quat_rotate(i_rot, pos) * i_pos_scale.w + i_pos_scale.xyz;
+    out.clip = globals.view_proj * vec4<f32>(world, 1.0);
+    out.world_pos = world;
+    // Rigid rotation + uniform scale, so rotating the normal is exact.
+    out.normal = quat_rotate(i_rot, normal);
+    out.color = i_color.rgb;
+    return out;
+}
+
+@fragment
+fn fs_marker(in: MarkerOut) -> @location(0) vec4<f32> {
+    // Same diffuse-plus-fog shading as fs_main, minus grass and engine glow.
+    let n = normalize(in.normal);
+    let light = 0.35 + 0.75 * max(dot(n, globals.sun_dir), 0.0);
+    var color = in.color * light;
+    let dist = length(in.world_pos - globals.camera_pos);
+    let fog = 1.0 - exp(-dist / 4000.0);
+    color = mix(color, SKY_HORIZON, fog);
+    return vec4<f32>(color, 1.0);
+}
+
 // --- Sky background: a fullscreen triangle shaded by view direction ---
 
 struct SkyOut {

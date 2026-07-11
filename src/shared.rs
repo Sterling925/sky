@@ -4,10 +4,11 @@
 //! overwrite it, and the render thread copies a small [`SceneSnapshot`] out
 //! each frame. Neither side holds the lock across GPU or windowing calls.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use crate::camera;
 use crate::types::{Craft, CraftFlags, CraftMetrics, CraftStyle, Location, parse_color};
 
 /// Autobank's smoothing time constant for the observed azimuth rate.
@@ -30,6 +31,8 @@ impl Shared {
             scene: Mutex::new(SceneState {
                 craft: [CraftState::new(craft_a), CraftState::new(craft_b)],
                 camera: Location::default(),
+                markers: Arc::new(Vec::new()),
+                marker_gen: 0,
             }),
             closed: AtomicBool::new(false),
             shutdown: AtomicBool::new(false),
@@ -58,6 +61,8 @@ impl Shared {
         SceneSnapshot {
             craft: [scene.craft[0].snapshot(), scene.craft[1].snapshot()],
             camera: scene.camera,
+            markers: scene.markers.clone(),
+            marker_gen: scene.marker_gen,
         }
     }
 }
@@ -65,6 +70,52 @@ impl Shared {
 pub(crate) struct SceneState {
     pub craft: [CraftState; 2],
     pub camera: Location,
+    /// All path markers added so far; replaced wholesale on append so
+    /// snapshots already taken keep seeing a consistent set.
+    pub markers: Arc<Vec<MarkerInstance>>,
+    /// Bumped on every append; the renderer re-uploads only when it changes.
+    pub marker_gen: u64,
+}
+
+impl SceneState {
+    /// Appends one batch of arrow markers; existing markers are kept forever.
+    pub fn add_markers(&mut self, locations: &[Location], color: &str, size: f64) {
+        debug_assert!(size.is_finite() && size > 0.0, "marker size {size}");
+        if locations.is_empty() {
+            return;
+        }
+        let color = parse_color(color);
+        let mut markers = Vec::with_capacity(self.markers.len() + locations.len());
+        markers.extend_from_slice(&self.markers);
+        for loc in locations {
+            markers.push(MarkerInstance {
+                position: camera::position(loc).to_array(),
+                scale: size as f32,
+                rotation: camera::pose_quat(loc).to_array(),
+                color,
+                _pad: 0.0,
+            });
+        }
+        self.markers = Arc::new(markers);
+        self.marker_gen += 1;
+    }
+}
+
+/// One arrow marker, laid out exactly as the per-instance vertex data the
+/// `vs_marker` shader consumes (three Float32x4 attributes).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct MarkerInstance {
+    /// World position of the arrow's center, meters ENU.
+    pub position: [f32; 3],
+    /// Uniform scale; equals the arrow length because the mesh is unit length.
+    pub scale: f32,
+    /// Pose quaternion (xyzw) rotating model space into world space.
+    pub rotation: [f32; 4],
+    /// Linear RGB color.
+    pub color: [f32; 3],
+    /// Padding out to a vec4 attribute boundary.
+    pub _pad: f32,
 }
 
 /// Live state of one craft, plus visual parameters precomputed from [`Craft`].
@@ -156,10 +207,12 @@ pub(crate) struct CraftSnapshot {
     pub glow: f32,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct SceneSnapshot {
     pub craft: [CraftSnapshot; 2],
     pub camera: Location,
+    pub markers: Arc<Vec<MarkerInstance>>,
+    pub marker_gen: u64,
 }
 
 /// Wraps an angle difference to [-180, 180), so 359° -> 1° reads as +2°.
@@ -310,6 +363,68 @@ mod tests {
         assert_eq!(snap.craft[1].loc.z, 100.0);
         assert_eq!(snap.camera.y, -50.0);
         assert_eq!(snap.craft[0].style, CraftStyle::Plane);
+    }
+
+    #[test]
+    fn marker_instance_matches_gpu_vertex_layout() {
+        // The instance buffer is uploaded with bytemuck::cast_slice, so the
+        // struct must be exactly three Float32x4 attributes with no padding.
+        assert_eq!(size_of::<MarkerInstance>(), 48);
+    }
+
+    #[test]
+    fn add_markers_appends_and_bumps_generation() {
+        let shared = Shared::new(&test_craft(""), &test_craft(""));
+        let px = |x: f64| Location { x, ..Location::default() };
+        {
+            let mut scene = shared.scene.lock().unwrap();
+            assert_eq!(scene.marker_gen, 0);
+            scene.add_markers(&[px(1.0), px(2.0), px(3.0)], "red", 2.0);
+            assert_eq!(scene.markers.len(), 3);
+            assert_eq!(scene.marker_gen, 1);
+        }
+        // A snapshot taken now must keep seeing 3 markers even after more
+        // are appended (the Vec behind the Arc is never mutated in place).
+        let snap = shared.snapshot();
+        {
+            let mut scene = shared.scene.lock().unwrap();
+            scene.add_markers(&[px(4.0), px(5.0)], "blue", 2.0);
+            assert_eq!(scene.markers.len(), 5);
+            assert_eq!(scene.marker_gen, 2);
+        }
+        assert_eq!(snap.markers.len(), 3);
+        assert_eq!(snap.marker_gen, 1);
+        assert_eq!(shared.snapshot().markers.len(), 5);
+    }
+
+    #[test]
+    fn markers_resolve_color_size_and_pose() {
+        let shared = Shared::new(&test_craft(""), &test_craft(""));
+        let loc = Location {
+            x: 10.0,
+            y: -20.0,
+            z: 30.0,
+            p: 15.0,
+            a: 90.0,
+            r: -5.0,
+        };
+        let mut scene = shared.scene.lock().unwrap();
+        scene.add_markers(&[loc], "green", 3.5);
+        let m = scene.markers[0];
+        assert_eq!(m.position, [10.0, -20.0, 30.0]);
+        assert_eq!(m.scale, 3.5);
+        assert_eq!(m.color, parse_color("green"));
+        // Orientation must match the craft pose convention exactly.
+        assert_eq!(m.rotation, camera::pose_quat(&loc).to_array());
+    }
+
+    #[test]
+    fn empty_marker_batch_is_a_noop() {
+        let shared = Shared::new(&test_craft(""), &test_craft(""));
+        let mut scene = shared.scene.lock().unwrap();
+        scene.add_markers(&[], "red", 1.0);
+        assert!(scene.markers.is_empty());
+        assert_eq!(scene.marker_gen, 0);
     }
 
     #[test]

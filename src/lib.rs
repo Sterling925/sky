@@ -3,7 +3,8 @@
 //! Renders a window showing two craft flying above a grassy field, in a simple
 //! video-game style. The caller drives the game loop: call [`Sky::update`] with
 //! new craft locations and [`Sky::render`] with a camera pose; this library only
-//! displays.
+//! displays. [`Sky::add_markers`] drops persistent arrow markers, e.g. to trace
+//! the paths the craft took during a simulation.
 //!
 //! Rendering runs on a dedicated background thread that owns the window, so the
 //! window stays live even if the caller stalls. The public API is fully
@@ -121,6 +122,43 @@ impl Sky {
     pub fn render(&self, camera_location: Location) -> Result<(), String> {
         self.check_open()?;
         self.shared.scene.lock().unwrap().camera = camera_location;
+        Ok(())
+    }
+
+    /// Adds persistent arrow markers to the scene.
+    ///
+    /// Draws a 3D arrow of length `size` (meters) centered on each location's
+    /// `x`/`y`/`z` (meters, ENU world frame), pointing along the location's
+    /// nose direction (pitch/azimuth/roll, the same convention as the craft).
+    /// Markers accumulate across calls and are never removed for the lifetime
+    /// of the `Sky` - intended for visualizing the paths craft took during a
+    /// simulation. `color` follows the same convention as [`Craft::color`].
+    /// Non-blocking.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the window has been closed, if `size` is not finite
+    /// and positive, or if any location field is not finite.
+    pub fn add_markers(
+        &self,
+        positions: Vec<Location>,
+        color: String,
+        size: f64,
+    ) -> Result<(), String> {
+        self.check_open()?;
+        if !(size.is_finite() && size > 0.0) {
+            return Err(format!(
+                "sky: marker size must be finite and positive, got {size}"
+            ));
+        }
+        let finite = |l: &Location| {
+            [l.x, l.y, l.z, l.p, l.a, l.r].iter().all(|v| v.is_finite())
+        };
+        if !positions.iter().all(finite) {
+            return Err("sky: marker locations must be finite".to_string());
+        }
+        let mut scene = self.shared.scene.lock().unwrap();
+        scene.add_markers(&positions, &color, size);
         Ok(())
     }
 

@@ -5,7 +5,7 @@ use glam::Mat4;
 
 use crate::camera;
 use crate::mesh::{self, MeshData, Vertex};
-use crate::shared::SceneSnapshot;
+use crate::shared::{MarkerInstance, SceneSnapshot};
 use crate::types::CraftStyle;
 
 /// Ground plane half-extent, meters.
@@ -79,6 +79,16 @@ pub(crate) struct Renderer {
     objects_bg: wgpu::BindGroup,
     /// Slot order matches the object slots: [ground, craft_a, craft_b].
     meshes: [GpuMesh; 3],
+    marker_pipeline: wgpu::RenderPipeline,
+    marker_mesh: GpuMesh,
+    /// Per-instance marker data; `None` until the first batch arrives, then
+    /// grown by doubling.
+    marker_instances: Option<wgpu::Buffer>,
+    /// Capacity of `marker_instances`, in instances.
+    marker_capacity: usize,
+    marker_count: u32,
+    /// Scene generation of the last instance-buffer upload.
+    last_marker_gen: u64,
     sample_count: u32,
     /// Lazily (re)created whenever the target size changes.
     depth: Option<((u32, u32), wgpu::TextureView)>,
@@ -255,11 +265,68 @@ impl Renderer {
             cache: None,
         });
 
+        // Path markers: one arrow mesh drawn instanced; per-instance data
+        // rides in a second vertex buffer, so like the sky background this
+        // pipeline needs only the globals bind group.
+        let marker_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky-marker-pipeline"),
+            layout: Some(&sky_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_marker"),
+                compilation_options: Default::default(),
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<MarkerInstance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![
+                            2 => Float32x4, 3 => Float32x4, 4 => Float32x4
+                        ],
+                    }),
+                ],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_marker"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: sample_count,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+
         let meshes = [
             GpuMesh::new(device, &mesh::ground(GROUND_HALF_SIZE), "sky-ground"),
             GpuMesh::new(device, &mesh::craft(styles[0]), "sky-craft-a"),
             GpuMesh::new(device, &mesh::craft(styles[1]), "sky-craft-b"),
         ];
+        let marker_mesh = GpuMesh::new(device, &mesh::arrow(), "sky-marker");
 
         Renderer {
             device: device.clone(),
@@ -271,6 +338,12 @@ impl Renderer {
             objects_buf,
             objects_bg,
             meshes,
+            marker_pipeline,
+            marker_mesh,
+            marker_instances: None,
+            marker_capacity: 0,
+            marker_count: 0,
+            last_marker_gen: 0,
             sample_count,
             depth: None,
             msaa: None,
@@ -314,6 +387,11 @@ impl Renderer {
             object_bytes[start..start + bytes.len()].copy_from_slice(bytes);
         }
         self.queue.write_buffer(&self.objects_buf, 0, &object_bytes);
+
+        if snap.marker_gen != self.last_marker_gen {
+            self.upload_markers(&snap.markers);
+            self.last_marker_gen = snap.marker_gen;
+        }
 
         let mut encoder = self
             .device
@@ -359,8 +437,37 @@ impl Renderer {
                 pass.set_index_buffer(gpu_mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
                 pass.draw_indexed(0..gpu_mesh.index_count, 0, 0..1);
             }
+
+            // All path markers in one instanced draw; the globals bind
+            // group set above is the only one this pipeline uses.
+            if self.marker_count > 0 {
+                let instances = self.marker_instances.as_ref().expect("uploaded above");
+                pass.set_pipeline(&self.marker_pipeline);
+                pass.set_vertex_buffer(0, self.marker_mesh.vertices.slice(..));
+                pass.set_vertex_buffer(1, instances.slice(..));
+                pass.set_index_buffer(self.marker_mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+                pass.draw_indexed(0..self.marker_mesh.index_count, 0, 0..self.marker_count);
+            }
         }
         self.queue.submit([encoder.finish()]);
+    }
+
+    /// Uploads the marker instances, growing the buffer by doubling when the
+    /// (append-only) set no longer fits.
+    fn upload_markers(&mut self, markers: &[MarkerInstance]) {
+        if markers.len() > self.marker_capacity {
+            self.marker_capacity = markers.len().next_power_of_two().max(64);
+            self.marker_instances = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sky-marker-instances"),
+                size: (self.marker_capacity * size_of::<MarkerInstance>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        if let Some(buf) = &self.marker_instances {
+            self.queue.write_buffer(buf, 0, bytemuck::cast_slice(markers));
+        }
+        self.marker_count = markers.len() as u32;
     }
 
     /// (Re)creates the depth and MSAA textures when the target size changes.

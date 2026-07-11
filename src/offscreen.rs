@@ -134,3 +134,112 @@ fn read_texture_rgba8(
     readback.unmap();
     Ok(pixels)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::CraftMetrics;
+
+    /// A gray craft parked far away so it cannot influence the frame center.
+    fn distant_craft() -> Craft {
+        Craft {
+            location: Location {
+                y: -2000.0,
+                z: 5.0,
+                ..Location::default()
+            },
+            metrics: CraftMetrics {
+                mass: 1000.0,
+                max_thrust: 0.0,
+                drag_coefficient: 0.1,
+                cruz_speed: 50.0,
+                rate_of_turn: 10.0,
+            },
+            name: "test".to_string(),
+            style: "dart".to_string(),
+            color: "gray".to_string(),
+            flags: String::new(),
+        }
+    }
+
+    /// Renders a frame with a row of large yellow arrow markers ahead of the
+    /// camera and expects yellow-dominant pixels in the output, proving the
+    /// instanced marker pipeline draws end to end (mesh, instance buffer,
+    /// vs_marker/fs_marker). Skips when no GPU adapter is available.
+    #[test]
+    fn markers_draw_through_the_instanced_pipeline() {
+        let instance = GpuContext::new_instance();
+        let gpu = match GpuContext::new(&instance, None) {
+            Ok(gpu) => gpu,
+            Err(e) if e.contains("adapter") => {
+                eprintln!("SKIPPED: no GPU adapter available ({e})");
+                return;
+            }
+            Err(e) => panic!("GPU init failed: {e}"),
+        };
+
+        let craft = distant_craft();
+        let shared = Shared::new(&craft, &craft);
+        {
+            let mut scene = shared.scene.lock().unwrap();
+            scene.camera = Location {
+                z: 8.0,
+                ..Location::default() // at origin, level, looking north
+            };
+            let row: Vec<Location> = (0..5)
+                .map(|i| Location {
+                    x: (i as f64 - 2.0) * 8.0,
+                    y: 40.0,
+                    z: 8.0,
+                    ..Location::default()
+                })
+                .collect();
+            scene.add_markers(&row, "yellow", 6.0);
+        }
+        let snapshot = shared.snapshot();
+
+        let (width, height) = (256u32, 256u32);
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let mut renderer = Renderer::new(
+            &gpu.device,
+            &gpu.queue,
+            format,
+            4,
+            [snapshot.craft[0].style, snapshot.craft[1].style],
+        );
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sky-marker-test-target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        renderer.render_frame(
+            &target.create_view(&Default::default()),
+            (width, height),
+            &snapshot,
+        );
+        let pixels = read_texture_rgba8(&gpu, &target, width, height).expect("readback");
+
+        // Yellow is high red and green with low blue - neither the sky, the
+        // grass, nor the gray craft matches it.
+        let mut yellowish = 0u32;
+        for px in pixels.chunks_exact(4) {
+            let (r, g, b) = (px[0] as i32, px[1] as i32, px[2] as i32);
+            if r > b + 40 && g > b + 40 {
+                yellowish += 1;
+            }
+        }
+        assert!(
+            yellowish > 50,
+            "expected yellow marker pixels, found {yellowish}"
+        );
+    }
+}
