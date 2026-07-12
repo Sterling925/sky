@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
+
 //! FPS-style fly camera, posed relative to craft B's heading frame.
 //!
 //! The camera stays under the simulation's control (via `Sky::render`) until

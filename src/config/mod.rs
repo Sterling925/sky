@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
+
 //! Hardcoded rendering configuration.
 //!
 //! Adjust these constants and recompile to change resolution and image quality.
