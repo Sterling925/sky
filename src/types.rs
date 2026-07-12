@@ -3,6 +3,8 @@
 
 //! Public data types and small parsing helpers (colors, flags, styles).
 
+use std::str::FromStr;
+
 /// A position and orientation in the world.
 ///
 /// The world is ENU: `+x` east, `+y` north, `+z` up.
@@ -69,9 +71,8 @@ pub struct Craft {
     pub metrics: CraftMetrics,
     /// A unique name for logging and display.
     pub name: String,
-    /// Render style: `"rocket"`, `"plane"`, or anything else for a plain
-    /// elongated triangle.
-    pub style: String,
+    /// Which mesh to render for this craft. See [`CraftStyle`].
+    pub style: CraftStyle,
     /// Render color: a name like `"blue"`, `"red"`, or `"#rrggbb"` hex.
     /// Unknown colors fall back to gray.
     pub color: String,
@@ -79,22 +80,42 @@ pub struct Craft {
     pub flags: CraftFlags,
 }
 
-/// Which mesh to render for a craft.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CraftStyle {
+/// Which mesh to render for a [`Craft`].
+///
+/// Parse one from a name with [`str::parse`] (case-insensitive, surrounding
+/// whitespace ignored); any unrecognized name yields [`CraftStyle::Dart`], which
+/// is also the [`Default`]:
+///
+/// ```
+/// use sky::CraftStyle;
+/// assert_eq!("rocket".parse(), Ok(CraftStyle::Rocket));
+/// assert_eq!("wing-nut".parse(), Ok(CraftStyle::Dart));
+/// assert_eq!(CraftStyle::default(), CraftStyle::Dart);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CraftStyle {
+    /// A rocket with fins and an engine glow.
     Rocket,
+    /// A winged plane.
     Plane,
-    /// Default: a plain elongated 3D triangle.
+    /// A plain elongated 3D triangle. The default, and the fallback for any
+    /// unrecognized style name.
+    #[default]
     Dart,
 }
 
-impl CraftStyle {
-    pub fn parse(style: &str) -> CraftStyle {
-        match style.trim().to_ascii_lowercase().as_str() {
+impl FromStr for CraftStyle {
+    type Err = std::convert::Infallible;
+
+    /// Maps a style name to its variant, case-insensitively and ignoring
+    /// surrounding whitespace; unrecognized names map to [`CraftStyle::Dart`].
+    /// Never fails (the error type is [`Infallible`](std::convert::Infallible)).
+    fn from_str(style: &str) -> Result<CraftStyle, Self::Err> {
+        Ok(match style.trim().to_ascii_lowercase().as_str() {
             "rocket" => CraftStyle::Rocket,
             "plane" => CraftStyle::Plane,
             _ => CraftStyle::Dart,
-        }
+        })
     }
 }
 
@@ -207,10 +228,11 @@ mod tests {
 
     #[test]
     fn styles_parse_case_insensitively_with_dart_fallback() {
-        assert_eq!(CraftStyle::parse("rocket"), CraftStyle::Rocket);
-        assert_eq!(CraftStyle::parse(" Plane "), CraftStyle::Plane);
-        assert_eq!(CraftStyle::parse("quad_copter"), CraftStyle::Dart);
-        assert_eq!(CraftStyle::parse(""), CraftStyle::Dart);
+        assert_eq!("rocket".parse(), Ok(CraftStyle::Rocket));
+        assert_eq!(" Plane ".parse(), Ok(CraftStyle::Plane));
+        assert_eq!("quad_copter".parse(), Ok(CraftStyle::Dart));
+        assert_eq!("".parse(), Ok(CraftStyle::Dart));
+        assert_eq!(CraftStyle::default(), CraftStyle::Dart);
     }
 
     #[test]

@@ -58,7 +58,7 @@ use std::time::Duration;
 use shared::Shared;
 
 pub use offscreen::render_offscreen;
-pub use types::{Craft, CraftFlags, CraftMetrics, Location};
+pub use types::{Craft, CraftFlags, CraftMetrics, CraftStyle, Location};
 
 /// A window rendering two craft above a grassy field.
 ///

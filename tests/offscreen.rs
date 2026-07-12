@@ -4,9 +4,9 @@
 //! Integration test: renders a frame offscreen and sanity-checks the pixels.
 //! Skips (with a message) when no GPU adapter is available.
 
-use sky::{Craft, CraftFlags, CraftMetrics, Location};
+use sky::{Craft, CraftFlags, CraftMetrics, CraftStyle, Location};
 
-fn test_craft(style: &str, color: &str, x: f64) -> Craft {
+fn test_craft(style: CraftStyle, color: &str, x: f64) -> Craft {
     Craft {
         location: Location {
             x,
@@ -23,8 +23,8 @@ fn test_craft(style: &str, color: &str, x: f64) -> Craft {
             cruz_speed: 60.0,
             rate_of_turn: 15.0,
         },
-        name: format!("test-{style}"),
-        style: style.to_string(),
+        name: format!("test-{style:?}"),
+        style,
         color: color.to_string(),
         flags: CraftFlags::default(),
     }
@@ -38,8 +38,8 @@ fn offscreen_frame_shows_grass_below_and_sky_above() {
     };
     let (w, h) = (512u32, 512u32);
     let pixels = match sky::render_offscreen(
-        &test_craft("plane", "red", -10.0),
-        &test_craft("rocket", "blue", 10.0),
+        &test_craft(CraftStyle::Plane, "red", -10.0),
+        &test_craft(CraftStyle::Rocket, "blue", 10.0),
         &camera,
         w,
         h,
@@ -108,8 +108,8 @@ fn lock_beam_changes_the_frame() {
     // the connector beam. Skips when no GPU adapter is available.
     let camera = Location { z: 8.0, ..Location::default() };
     let (w, h) = (256u32, 256u32);
-    let a_plain = test_craft("plane", "red", -10.0);
-    let b = test_craft("rocket", "blue", 10.0);
+    let a_plain = test_craft(CraftStyle::Plane, "red", -10.0);
+    let b = test_craft(CraftStyle::Rocket, "blue", 10.0);
 
     let baseline = match sky::render_offscreen(&a_plain, &b, &camera, w, h) {
         Ok(p) => p,
@@ -146,8 +146,8 @@ fn lock_beam_changes_the_frame() {
 
 #[test]
 fn offscreen_rejects_zero_size() {
-    let a = test_craft("plane", "red", 0.0);
-    let b = test_craft("rocket", "blue", 5.0);
+    let a = test_craft(CraftStyle::Plane, "red", 0.0);
+    let b = test_craft(CraftStyle::Rocket, "blue", 5.0);
     assert!(sky::render_offscreen(&a, &b, &Location::default(), 0, 512).is_err());
     assert!(sky::render_offscreen(&a, &b, &Location::default(), 512, 0).is_err());
 }

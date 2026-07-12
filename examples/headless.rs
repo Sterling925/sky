@@ -12,7 +12,7 @@
 use std::fs::File;
 use std::io::BufWriter;
 
-use sky::{Craft, CraftFlags, CraftMetrics, Location};
+use sky::{Craft, CraftFlags, CraftMetrics, CraftStyle, Location};
 
 fn main() -> Result<(), String> {
     let plane = Craft {
@@ -32,7 +32,7 @@ fn main() -> Result<(), String> {
             rate_of_turn: 18.0,
         },
         name: "skyhawk".to_string(),
-        style: "plane".to_string(),
+        style: CraftStyle::Plane,
         color: "red".to_string(),
         flags: CraftFlags { lock: true, ..Default::default() },
     };
@@ -53,7 +53,7 @@ fn main() -> Result<(), String> {
             rate_of_turn: 8.0,
         },
         name: "comet".to_string(),
-        style: "rocket".to_string(),
+        style: CraftStyle::Rocket,
         color: "blue".to_string(),
         flags: CraftFlags { lock: true, ..Default::default() },
     };

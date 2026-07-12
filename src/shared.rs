@@ -162,7 +162,7 @@ impl CraftState {
             az_rate_ema_deg_s: 0.0,
             last_update: None,
             metrics: craft.metrics,
-            style: CraftStyle::parse(&craft.style),
+            style: craft.style,
             color: parse_color(&craft.color),
             scale: mass_scale(craft.metrics.mass),
             glow: thrust_glow(&craft.metrics),
@@ -277,7 +277,7 @@ mod tests {
                 rate_of_turn: 20.0,
             },
             name: "test".into(),
-            style: "plane".into(),
+            style: CraftStyle::Plane,
             color: "red".into(),
             flags,
         }

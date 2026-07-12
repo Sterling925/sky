@@ -18,7 +18,7 @@
 use std::f64::consts::TAU;
 use std::time::{Duration, Instant};
 
-use sky::{Craft, CraftFlags, CraftMetrics, Location, Sky};
+use sky::{Craft, CraftFlags, CraftMetrics, CraftStyle, Location, Sky};
 
 /// A craft locks onto the other only while the other lies within this many
 /// degrees of its nose direction (the half-angle of the lock cone).
@@ -93,7 +93,7 @@ fn main() -> Result<(), String> {
             rate_of_turn: 18.0,
         },
         name: "skyhawk".to_string(),
-        style: "plane".to_string(),
+        style: CraftStyle::Plane,
         color: "red".to_string(),
         flags: CraftFlags { autobank: true, lock: true },
     };
@@ -107,7 +107,7 @@ fn main() -> Result<(), String> {
             rate_of_turn: 12.0,
         },
         name: "comet".to_string(),
-        style: "rocket".to_string(),
+        style: CraftStyle::Rocket,
         color: "blue".to_string(),
         flags: CraftFlags { autobank: true, lock: true },
     };

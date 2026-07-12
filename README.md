@@ -34,10 +34,21 @@ pub struct CraftMetrics {
 pub struct Craft {
     pub location: Location,     // The initial location of the craft
     pub metrics: CraftMetrics,
-    pub name: String,  // A unique name to assign the object for logging and display
-    pub style: String, // The style to render the object: "rocket", "plane", or anything else for a plain elongated triangle
-    pub color: String, // The color to render the object: "blue", "red", ..., or "#rrggbb"
-    pub flags: String, // Comma-separated visual specializers; currently "autobank"
+    pub name: String,       // A unique name to assign the object for logging and display
+    pub style: CraftStyle,  // Which mesh to render for the craft
+    pub color: String,      // The color to render the object: "blue", "red", ..., or "#rrggbb"
+    pub flags: CraftFlags,  // Per-craft visual specializers (autobank, lock)
+}
+
+pub enum CraftStyle {
+    Rocket,
+    Plane,
+    Dart, // Default: a plain elongated triangle; also `"name".parse()`'s fallback for unknown names
+}
+
+pub struct CraftFlags {
+    pub autobank: bool, // Bank cosmetically into turns instead of using Location.r
+    pub lock: bool,     // Draw a translucent connector line to the other craft
 }
 ```
 
@@ -46,10 +57,15 @@ impl Sky {
     pub fn new(craft_a: Craft, craft_b: Craft) -> Result<Sky, String>;
 
     pub fn update(&self,
-        craft_a_location: Location, craft_a_flags: String,
-        craft_b_location: Location, craft_b_flags: String) -> Result<(), String>;
+        craft_a_location: Location, craft_a_flags: CraftFlags,
+        craft_b_location: Location, craft_b_flags: CraftFlags) -> Result<(), String>;
 
     pub fn render(&self, camera_location: Location) -> Result<(), String>;
+
+    // Drops persistent arrow markers (length `size` meters, `color` like Craft.color)
+    // to trace the paths craft took; markers accumulate for the life of the Sky.
+    pub fn add_markers(&self,
+        positions: Vec<Location>, color: String, size: f64) -> Result<(), String>;
 
     pub fn is_open(&self) -> bool;
 }
@@ -63,7 +79,7 @@ locations while this library just renders them to a window for the user to view:
 let sky = sky::Sky::new(craft_a, craft_b)?;
 loop {
     // ... advance your game state ...
-    sky.update(loc_a, String::new(), loc_b, String::new())?;
+    sky.update(loc_a, CraftFlags::default(), loc_b, CraftFlags::default())?;
     sky.render(camera)?; // Err once the user closes the window
     std::thread::sleep(std::time::Duration::from_millis(16));
 }
@@ -82,7 +98,7 @@ the loop above (`cargo run --example demo`).
   the next frame. The API is fully synchronous — no async runtime required.
 - **No physics simulation.** Craft are rendered exactly where `update()` puts
   them. `CraftMetrics` only drive visual polish: model scale comes from `mass`,
-  engine glow from thrust-to-weight, and the `"autobank"` flag banks the craft
+  engine glow from thrust-to-weight, and the `autobank` flag banks the craft
   cosmetically into turns (bank inferred from the observed azimuth rate, limited
   by `rate_of_turn` and `cruz_speed`). Without the flag, `Location.r` is used
   as given.
