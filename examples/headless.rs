@@ -63,7 +63,7 @@ fn main() -> Result<(), String> {
             ..Default::default()
         },
     };
-    // On the ground looking north, slightly up at the two craft — or an
+    // On the ground looking north, slightly up at the two craft -- or an
     // override from the command line: `-- x y z pitch azimuth roll`.
     let mut camera = Location {
         x: 0.0,

@@ -30,7 +30,7 @@ use crate::shared::Shared;
 type InitSender = Sender<Result<(), String>>;
 
 pub(crate) fn run(shared: Arc<Shared>, init_tx: InitSender) {
-    // Whatever way this thread exits — clean close, init failure, panic —
+    // Whatever way this thread exits -- clean close, init failure, panic --
     // callers must see the window as closed.
     struct ClosedGuard(Arc<Shared>);
     impl Drop for ClosedGuard {

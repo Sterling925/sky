@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
 
 //! wgpu instance/adapter/device initialization, shared by the windowed and
-//! offscreen paths. All futures are resolved locally with `pollster` — no
+//! offscreen paths. All futures are resolved locally with `pollster` -- no
 //! async runtime involved.
 
 pub(crate) struct GpuContext {

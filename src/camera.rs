@@ -3,7 +3,7 @@
 
 //! Pure pose and camera math (no wgpu types).
 //!
-//! World: right-handed ENU — `+x` east, `+y` north, `+z` up.
+//! World: right-handed ENU -- `+x` east, `+y` north, `+z` up.
 //! Model space: nose `+y`, up `+z`, right `+x`.
 //! Azimuth is compass degrees clockwise from north, which is a *negative*
 //! rotation about `+z` in a right-handed frame.
@@ -38,15 +38,15 @@ pub fn model_matrix(l: &Location, scale: f32) -> Mat4 {
 
 /// View matrix for a camera at `cam`, looking along its nose direction.
 ///
-/// Built from the pose quaternion rather than a fixed world-up, so pitch ±90°
-/// has no gimbal problem.
+/// Built from the pose quaternion rather than a fixed world-up, so pitch +-90
+/// degrees has no gimbal problem.
 pub fn view_matrix(cam: &Location) -> Mat4 {
     let q = pose_quat(cam);
     glam::camera::rh::view::look_to_mat4(position(cam), q * Vec3::Y, q * Vec3::Z)
 }
 
 /// Perspective projection with wgpu's clip-space conventions (y-up, 0..1
-/// depth — glam calls this the `directx` convention).
+/// depth -- glam calls this the `directx` convention).
 pub fn projection(aspect: f32) -> Mat4 {
     glam::camera::rh::proj::directx::perspective(
         FOV_Y_DEG.to_radians(),

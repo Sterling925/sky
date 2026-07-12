@@ -18,7 +18,7 @@ pub struct Location {
     pub z: f64,
     /// Pitch, degrees above level.
     pub p: f64,
-    /// Azimuth, degrees clockwise from true north (0°).
+    /// Azimuth, degrees clockwise from true north (0 deg).
     pub a: f64,
     /// Roll, degrees, right-wing-down positive.
     pub r: f64,

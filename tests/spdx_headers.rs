@@ -51,7 +51,7 @@ fn owned_sources_have_spdx_header() {
     }
     assert!(
         !files.is_empty(),
-        "no owned source files found — allowlist or layout is wrong"
+        "no owned source files found -- allowlist or layout is wrong"
     );
 
     let mut missing = Vec::new();

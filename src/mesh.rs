@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn triangle_winding_matches_outward_normals() {
         // For every triangle, the CCW-computed normal must equal the stored
-        // (outward) normal — otherwise back-face culling would hide it.
+        // (outward) normal -- otherwise back-face culling would hide it.
         for (name, m) in all_meshes() {
             for t in m.indices.chunks(3) {
                 let [a, b, c] =

@@ -3,7 +3,7 @@
 ## About
 
 Sky is a Rust crate that renders a window showing two craft flying above a
-grassy field, in a simple video-game style — each craft rendered as a plane,
+grassy field, in a simple video-game style -- each craft rendered as a plane,
 rocket, or plain elongated triangle. Rendering is built on
 [wgpu](https://docs.rs/wgpu/latest/wgpu/).
 
@@ -95,7 +95,7 @@ the loop above (`cargo run --example demo`).
   compatible GPU). The thread redraws continuously at the display refresh rate,
   so the window stays live even if the caller stalls. `update()`/`render()` are
   non-blocking: they just publish the latest craft locations and camera pose for
-  the next frame. The API is fully synchronous — no async runtime required.
+  the next frame. The API is fully synchronous -- no async runtime required.
 - **No physics simulation.** Craft are rendered exactly where `update()` puts
   them. `CraftMetrics` only drive visual polish: model scale comes from `mass`,
   engine glow from thrust-to-weight, and the `autobank` flag banks the craft
@@ -103,7 +103,7 @@ the loop above (`cargo run --example demo`).
   by `rate_of_turn` and `cruz_speed`). Without the flag, `Location.r` is used
   as given.
 - **Coordinates** are ENU: `+x` east, `+y` north, `+z` up, azimuth clockwise
-  from north. Positions are `f64` but rendered at `f32` precision — accurate to
+  from north. Positions are `f64` but rendered at `f32` precision -- accurate to
   roughly tens of kilometres from the origin.
 - **One `Sky` per process.** The windowing system allows only one event loop.
 - When the user closes the window, `update()`/`render()` return `Err` and
@@ -112,7 +112,7 @@ the loop above (`cargo run --example demo`).
 ### Offscreen rendering
 
 For screenshots and for machines without a display (e.g. CI), one frame can be
-rendered straight to pixels — no window needed:
+rendered straight to pixels -- no window needed:
 
 ```rust
 let pixels: Vec<u8> = sky::render_offscreen(&craft_a, &craft_b, &camera, 1280, 720)?; // RGBA8
@@ -133,4 +133,4 @@ cargo run --example demo       # open the window (requires a desktop session)
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option. This is a personal, experimental
-project — see [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR.
+project -- see [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR.

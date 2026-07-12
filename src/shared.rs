@@ -150,8 +150,6 @@ pub(crate) struct CraftState {
     color: [f32; 3],
     scale: f32,
     glow: f32,
-    #[allow(dead_code)] // reserved for future on-screen labels
-    name: String,
 }
 
 impl CraftState {
@@ -166,7 +164,6 @@ impl CraftState {
             color: parse_color(&craft.color),
             scale: mass_scale(craft.metrics.mass),
             glow: thrust_glow(&craft.metrics),
-            name: craft.name.clone(),
         }
     }
 
@@ -239,7 +236,7 @@ pub(crate) struct SceneSnapshot {
     pub marker_gen: u64,
 }
 
-/// Wraps an angle difference to [-180, 180), so 359° -> 1° reads as +2°.
+/// Wraps an angle difference to [-180, 180), so 359 deg -> 1 deg reads as +2 deg.
 fn wrap_deg(d: f64) -> f64 {
     (d + 180.0).rem_euclid(360.0) - 180.0
 }
@@ -299,9 +296,9 @@ mod tests {
     #[test]
     fn wrap_deg_handles_wraparound() {
         assert_eq!(wrap_deg(2.0), 2.0);
-        assert_eq!(wrap_deg(-358.0), 2.0); // 359° -> 1° crossing north
-        assert_eq!(wrap_deg(358.0), -2.0); // 1° -> 359° crossing north
-        // Exactly 180° is direction-ambiguous; magnitude is what matters.
+        assert_eq!(wrap_deg(-358.0), 2.0); // 359 deg -> 1 deg crossing north
+        assert_eq!(wrap_deg(358.0), -2.0); // 1 deg -> 359 deg crossing north
+        // Exactly 180 degrees is direction-ambiguous; magnitude is what matters.
         assert_eq!(wrap_deg(180.0).abs(), 180.0);
         assert_eq!(wrap_deg(-180.0).abs(), 180.0);
         assert_eq!(wrap_deg(720.0), 0.0);
@@ -327,7 +324,7 @@ mod tests {
         let mut c = CraftState::new(&test_craft(AUTOBANK));
         let t0 = Instant::now();
         c.update_location_at(at(0.0), AUTOBANK, t0);
-        // An absurd 170°-in-100ms turn must clamp to rate_of_turn (20°/s).
+        // An absurd 170-degree-in-100ms turn must clamp to rate_of_turn (20 deg/s).
         for i in 1..=20u64 {
             let heading = wrap_deg(170.0 * i as f64);
             c.update_location_at(at(heading), AUTOBANK, t0 + Duration::from_millis(100 * i));

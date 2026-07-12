@@ -4,7 +4,7 @@
 //! Offscreen (windowless) rendering: one frame to an RGBA8 pixel buffer.
 //!
 //! Used for screenshots and for verifying the renderer on machines without a
-//! display; requires only a GPU (or software Vulkan) — no window system.
+//! display; requires only a GPU (or software Vulkan) -- no window system.
 
 use crate::gpu::GpuContext;
 use crate::renderer::Renderer;
