@@ -70,14 +70,26 @@ fn offscreen_frame_shows_grass_below_and_sky_above() {
                 count += 1;
             }
         }
-        (blueish as f64 / count as f64, greenish as f64 / count as f64, count)
+        (
+            blueish as f64 / count as f64,
+            greenish as f64 / count as f64,
+            count,
+        )
     };
 
     let (sky_blue, sky_green, _) = stats(0..h / 5);
     let (ground_blue, ground_green, _) = stats(4 * h / 5..h);
     let dump = || dump_png(&pixels, w, h);
-    assert!(sky_blue > 0.9, "top rows not sky-blue ({sky_blue}); {}", dump());
-    assert!(sky_green < 0.05, "grass in the sky ({sky_green}); {}", dump());
+    assert!(
+        sky_blue > 0.9,
+        "top rows not sky-blue ({sky_blue}); {}",
+        dump()
+    );
+    assert!(
+        sky_green < 0.05,
+        "grass in the sky ({sky_green}); {}",
+        dump()
+    );
     assert!(
         ground_green > 0.7,
         "bottom rows not grassy ({ground_green}); {}",
@@ -98,7 +110,11 @@ fn offscreen_frame_shows_grass_below_and_sky_above() {
             reddish += 1;
         }
     }
-    assert!(reddish > 10, "red craft not visible ({reddish} px); {}", dump());
+    assert!(
+        reddish > 10,
+        "red craft not visible ({reddish} px); {}",
+        dump()
+    );
 }
 
 #[test]
@@ -106,7 +122,10 @@ fn lock_beam_changes_the_frame() {
     // Rendering is deterministic for fixed inputs, so the only difference
     // between these two frames is craft A's `lock` flag: any changed pixel is
     // the connector beam. Skips when no GPU adapter is available.
-    let camera = Location { z: 8.0, ..Location::default() };
+    let camera = Location {
+        z: 8.0,
+        ..Location::default()
+    };
     let (w, h) = (256u32, 256u32);
     let a_plain = test_craft(CraftStyle::Plane, "red", -10.0);
     let b = test_craft(CraftStyle::Rocket, "blue", 10.0);
@@ -122,9 +141,11 @@ fn lock_beam_changes_the_frame() {
 
     // Same scene, but craft A (red) locks onto B: a translucent red beam.
     let mut a_locked = a_plain.clone();
-    a_locked.flags = CraftFlags { lock: true, ..Default::default() };
-    let locked =
-        sky::render_offscreen(&a_locked, &b, &camera, w, h).expect("second render");
+    a_locked.flags = CraftFlags {
+        lock: true,
+        ..Default::default()
+    };
+    let locked = sky::render_offscreen(&a_locked, &b, &camera, w, h).expect("second render");
 
     let mut changed = 0u32;
     let mut redder = 0u32;

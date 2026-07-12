@@ -59,7 +59,12 @@ fn owned_sources_have_spdx_header() {
         let content = std::fs::read_to_string(path)
             .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
         if !content.starts_with(EXPECTED_HEADER) {
-            missing.push(path.strip_prefix(root).unwrap_or(path).display().to_string());
+            missing.push(
+                path.strip_prefix(root)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string(),
+            );
         }
     }
 

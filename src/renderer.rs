@@ -434,7 +434,12 @@ impl Renderer {
     }
 
     /// Renders one frame of the scene into `target`.
-    pub fn render_frame(&mut self, target: &wgpu::TextureView, size: (u32, u32), snap: &SceneSnapshot) {
+    pub fn render_frame(
+        &mut self,
+        target: &wgpu::TextureView,
+        size: (u32, u32),
+        snap: &SceneSnapshot,
+    ) {
         if size.0 == 0 || size.1 == 0 {
             return;
         }
@@ -531,7 +536,10 @@ impl Renderer {
                 pass.set_pipeline(&self.marker_pipeline);
                 pass.set_vertex_buffer(0, self.marker_mesh.vertices.slice(..));
                 pass.set_vertex_buffer(1, instances.slice(..));
-                pass.set_index_buffer(self.marker_mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+                pass.set_index_buffer(
+                    self.marker_mesh.indices.slice(..),
+                    wgpu::IndexFormat::Uint16,
+                );
                 pass.draw_indexed(0..self.marker_mesh.index_count, 0, 0..self.marker_count);
             }
 
@@ -562,14 +570,19 @@ impl Renderer {
             }));
         }
         if let Some(buf) = &self.marker_instances {
-            self.queue.write_buffer(buf, 0, bytemuck::cast_slice(markers));
+            self.queue
+                .write_buffer(buf, 0, bytemuck::cast_slice(markers));
         }
         self.marker_count = markers.len() as u32;
     }
 
     /// Writes this frame's lock beams into the fixed-capacity instance buffer.
     fn upload_lines(&mut self, lines: &[LineInstance]) {
-        debug_assert!(lines.len() <= MAX_LINES, "too many lock beams: {}", lines.len());
+        debug_assert!(
+            lines.len() <= MAX_LINES,
+            "too many lock beams: {}",
+            lines.len()
+        );
         if !lines.is_empty() {
             self.queue
                 .write_buffer(&self.line_instances, 0, bytemuck::cast_slice(lines));
@@ -677,7 +690,11 @@ mod tests {
 
     fn craft_at(x: f64, color: [f32; 3], lock: bool) -> CraftSnapshot {
         CraftSnapshot {
-            loc: Location { x, z: 10.0, ..Location::default() },
+            loc: Location {
+                x,
+                z: 10.0,
+                ..Location::default()
+            },
             style: CraftStyle::Dart,
             color,
             scale: 1.0,
@@ -712,7 +729,11 @@ mod tests {
         let l = lines[0];
         assert_eq!(l.color, [1.0, 0.0, 0.0, LINE_OPACITY]);
         // Full separation is 20 m; the beam center sits at the origin midpoint.
-        assert!((l.center_len[3] - 20.0).abs() < 1e-3, "length {}", l.center_len[3]);
+        assert!(
+            (l.center_len[3] - 20.0).abs() < 1e-3,
+            "length {}",
+            l.center_len[3]
+        );
         assert!(l.center_len[0].abs() < 1e-3, "center x {}", l.center_len[0]);
     }
 
@@ -726,10 +747,22 @@ mod tests {
         assert_eq!(lines[0].color, [1.0, 0.0, 0.0, LINE_OPACITY]);
         assert_eq!(lines[1].color, [0.0, 0.0, 1.0, LINE_OPACITY]);
         for l in &lines {
-            assert!((l.center_len[3] - 10.0).abs() < 1e-3, "half length {}", l.center_len[3]);
+            assert!(
+                (l.center_len[3] - 10.0).abs() < 1e-3,
+                "half length {}",
+                l.center_len[3]
+            );
         }
-        assert!((lines[0].center_len[0] + 5.0).abs() < 1e-3, "red x {}", lines[0].center_len[0]);
-        assert!((lines[1].center_len[0] - 5.0).abs() < 1e-3, "blue x {}", lines[1].center_len[0]);
+        assert!(
+            (lines[0].center_len[0] + 5.0).abs() < 1e-3,
+            "red x {}",
+            lines[0].center_len[0]
+        );
+        assert!(
+            (lines[1].center_len[0] - 5.0).abs() < 1e-3,
+            "blue x {}",
+            lines[1].center_len[0]
+        );
     }
 
     // t4: A locked craft coincident with the other produces no beam (the

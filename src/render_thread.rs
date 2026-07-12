@@ -136,11 +136,11 @@ impl ApplicationHandler for App {
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         let Some(gfx) = &mut self.gfx else { return };
-        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-            if gfx.captured {
-                gfx.ensure_takeover(&self.shared);
-                gfx.fly.mouse_look(dx, dy);
-            }
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && gfx.captured
+        {
+            gfx.ensure_takeover(&self.shared);
+            gfx.fly.mouse_look(dx, dy);
         }
     }
 
@@ -174,7 +174,10 @@ impl Gfx {
     fn new(event_loop: &ActiveEventLoop, shared: &Shared) -> Result<Gfx, String> {
         let attrs = Window::default_attributes()
             .with_title("Sky")
-            .with_inner_size(PhysicalSize::new(config::WINDOW_WIDTH, config::WINDOW_HEIGHT));
+            .with_inner_size(PhysicalSize::new(
+                config::WINDOW_WIDTH,
+                config::WINDOW_HEIGHT,
+            ));
         let window = Arc::new(
             event_loop
                 .create_window(attrs)
@@ -226,7 +229,9 @@ impl Gfx {
     /// active); W/S/A/D/Q/E drive the fly camera, taking it over from the
     /// caller's camera on the first press.
     fn keyboard(&mut self, shared: &Shared, event: KeyEvent) {
-        let PhysicalKey::Code(code) = event.physical_key else { return };
+        let PhysicalKey::Code(code) = event.physical_key else {
+            return;
+        };
         let pressed = event.state.is_pressed();
         if code == KeyCode::Escape {
             if pressed {

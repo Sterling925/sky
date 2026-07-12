@@ -56,7 +56,14 @@ fn pointing_along(pos: &impl Fn(f64) -> (f64, f64, f64), t: f64) -> Location {
     let (vx, vy, vz) = ((x2 - x) / dt, (y2 - y) / dt, (z2 - z) / dt);
     let a = vx.atan2(vy).to_degrees().rem_euclid(360.0); // compass: atan2(east, north)
     let p = vz.atan2(vx.hypot(vy)).to_degrees();
-    Location { x, y, z, p, a, r: 0.0 }
+    Location {
+        x,
+        y,
+        z,
+        p,
+        a,
+        r: 0.0,
+    }
 }
 
 /// The craft's nose as a unit vector in world ENU (east, north, up), from its
@@ -84,7 +91,11 @@ fn within_lock_cone(craft: &Location, other: &Location) -> bool {
 
 fn main() -> Result<(), String> {
     let plane = Craft {
-        location: Location { y: 80.0, z: 15.0, ..Default::default() },
+        location: Location {
+            y: 80.0,
+            z: 15.0,
+            ..Default::default()
+        },
         metrics: CraftMetrics {
             mass: 1200.0,
             max_thrust: 9_000.0,
@@ -95,10 +106,17 @@ fn main() -> Result<(), String> {
         name: "skyhawk".to_string(),
         style: CraftStyle::Plane,
         color: "red".to_string(),
-        flags: CraftFlags { autobank: true, lock: true },
+        flags: CraftFlags {
+            autobank: true,
+            lock: true,
+        },
     };
     let rocket = Craft {
-        location: Location { y: 120.0, z: 30.0, ..Default::default() },
+        location: Location {
+            y: 120.0,
+            z: 30.0,
+            ..Default::default()
+        },
         metrics: CraftMetrics {
             mass: 800.0,
             max_thrust: 30_000.0,
@@ -109,7 +127,10 @@ fn main() -> Result<(), String> {
         name: "comet".to_string(),
         style: CraftStyle::Rocket,
         color: "blue".to_string(),
-        flags: CraftFlags { autobank: true, lock: true },
+        flags: CraftFlags {
+            autobank: true,
+            lock: true,
+        },
     };
 
     println!("opening window... close it to exit");

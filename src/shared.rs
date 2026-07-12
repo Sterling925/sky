@@ -263,8 +263,14 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    const AUTOBANK: CraftFlags = CraftFlags { autobank: true, lock: false };
-    const NO_FLAGS: CraftFlags = CraftFlags { autobank: false, lock: false };
+    const AUTOBANK: CraftFlags = CraftFlags {
+        autobank: true,
+        lock: false,
+    };
+    const NO_FLAGS: CraftFlags = CraftFlags {
+        autobank: false,
+        lock: false,
+    };
 
     fn test_craft(flags: CraftFlags) -> Craft {
         Craft {
@@ -326,8 +332,7 @@ mod tests {
             let heading = wrap_deg(170.0 * i as f64);
             c.update_location_at(at(heading), AUTOBANK, t0 + Duration::from_millis(100 * i));
         }
-        let max_expected =
-            (60.0 * 20f64.to_radians() / GRAVITY).atan().to_degrees() + 1e-6;
+        let max_expected = (60.0 * 20f64.to_radians() / GRAVITY).atan().to_degrees() + 1e-6;
         assert!(
             c.display_roll() <= max_expected,
             "roll {} exceeds clamped bank {max_expected}",
@@ -355,7 +360,13 @@ mod tests {
     #[test]
     fn flags_can_change_per_update() {
         let mut c = CraftState::new(&test_craft(AUTOBANK));
-        c.update_location(Location { r: 30.0, ..Location::default() }, NO_FLAGS);
+        c.update_location(
+            Location {
+                r: 30.0,
+                ..Location::default()
+            },
+            NO_FLAGS,
+        );
         assert_eq!(c.display_roll(), 30.0, "flag cleared: caller roll wins");
     }
 
@@ -368,7 +379,10 @@ mod tests {
         let g = thrust_glow(&m);
         assert!(g > 0.0 && g <= 1.0, "glow {g}");
         assert_eq!(
-            thrust_glow(&CraftMetrics { max_thrust: 0.0, ..m }),
+            thrust_glow(&CraftMetrics {
+                max_thrust: 0.0,
+                ..m
+            }),
             0.0
         );
         assert_eq!(thrust_glow(&CraftMetrics { mass: 0.0, ..m }), 0.0);
@@ -380,10 +394,18 @@ mod tests {
         {
             let mut scene = shared.scene.lock().unwrap();
             scene.craft[1].update_location(
-                Location { x: 5.0, z: 100.0, ..Location::default() },
+                Location {
+                    x: 5.0,
+                    z: 100.0,
+                    ..Location::default()
+                },
                 NO_FLAGS,
             );
-            scene.camera = Location { y: -50.0, z: 20.0, ..Location::default() };
+            scene.camera = Location {
+                y: -50.0,
+                z: 20.0,
+                ..Location::default()
+            };
         }
         let snap = shared.snapshot();
         assert_eq!(snap.craft[1].loc.x, 5.0);
@@ -396,19 +418,20 @@ mod tests {
     // tracks the latest per-update flags (it can be set and later cleared).
     #[test]
     fn snapshot_carries_lock_flag() {
-        let lock = CraftFlags { autobank: false, lock: true };
+        let lock = CraftFlags {
+            autobank: false,
+            lock: true,
+        };
         let shared = Shared::new(&test_craft(lock), &test_craft(NO_FLAGS));
         let snap = shared.snapshot();
         assert!(snap.craft[0].lock);
         assert!(!snap.craft[1].lock);
 
-        shared
-            .scene
-            .lock()
-            .unwrap()
-            .craft[0]
-            .update_location(Location::default(), NO_FLAGS);
-        assert!(!shared.snapshot().craft[0].lock, "cleared flag must propagate");
+        shared.scene.lock().unwrap().craft[0].update_location(Location::default(), NO_FLAGS);
+        assert!(
+            !shared.snapshot().craft[0].lock,
+            "cleared flag must propagate"
+        );
     }
 
     #[test]
@@ -421,7 +444,10 @@ mod tests {
     #[test]
     fn add_markers_appends_and_bumps_generation() {
         let shared = Shared::new(&test_craft(NO_FLAGS), &test_craft(NO_FLAGS));
-        let px = |x: f64| Location { x, ..Location::default() };
+        let px = |x: f64| Location {
+            x,
+            ..Location::default()
+        };
         {
             let mut scene = shared.scene.lock().unwrap();
             assert_eq!(scene.marker_gen, 0);

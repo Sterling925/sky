@@ -132,8 +132,7 @@ impl Sky {
         craft_b_flags: CraftFlags,
     ) -> Result<(), String> {
         self.check_open()?;
-        let below_ground =
-            craft_a_location.clamp_to_ground() | craft_b_location.clamp_to_ground();
+        let below_ground = craft_a_location.clamp_to_ground() | craft_b_location.clamp_to_ground();
         {
             let mut scene = self.shared.scene.lock().unwrap();
             scene.craft[0].update_location(craft_a_location, craft_a_flags);
@@ -201,9 +200,7 @@ impl Sky {
                 "sky: marker size must be finite and positive, got {size}"
             ));
         }
-        let finite = |l: &Location| {
-            [l.x, l.y, l.z, l.p, l.a, l.r].iter().all(|v| v.is_finite())
-        };
+        let finite = |l: &Location| [l.x, l.y, l.z, l.p, l.a, l.r].iter().all(|v| v.is_finite());
         if !positions.iter().all(finite) {
             return Err("sky: marker locations must be finite".to_string());
         }

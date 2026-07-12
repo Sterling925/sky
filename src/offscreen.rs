@@ -44,7 +44,8 @@ pub fn render_offscreen(
 
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     // Same MSAA count as the window, so offscreen output quality matches.
-    let samples = crate::gpu::supported_sample_count(&gpu.adapter, format, crate::config::MSAA_SAMPLES);
+    let samples =
+        crate::gpu::supported_sample_count(&gpu.adapter, format, crate::config::MSAA_SAMPLES);
     let mut renderer = Renderer::new(
         &gpu.device,
         &gpu.queue,
@@ -181,7 +182,10 @@ mod tests {
         let mut below = distant_craft();
         below.location.z = -1.0;
         let ok = distant_craft();
-        let camera = Location { z: 8.0, ..Location::default() };
+        let camera = Location {
+            z: 8.0,
+            ..Location::default()
+        };
         let err = render_offscreen(&below, &ok, &camera, 64, 64).unwrap_err();
         assert!(err.contains("below ground"), "unexpected error: {err}");
     }
@@ -191,7 +195,10 @@ mod tests {
     #[test]
     fn t2() {
         let craft = distant_craft();
-        let camera = Location { z: -0.001, ..Location::default() };
+        let camera = Location {
+            z: -0.001,
+            ..Location::default()
+        };
         let err = render_offscreen(&craft, &craft, &camera, 64, 64).unwrap_err();
         assert!(err.contains("below ground"), "unexpected error: {err}");
     }

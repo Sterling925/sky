@@ -244,12 +244,7 @@ fn rocket() -> MeshData {
         let theta = i as f32 / 3.0 * std::f32::consts::TAU + std::f32::consts::FRAC_PI_2;
         let dir = Vec3::new(theta.cos(), 0.0, theta.sin());
         let at = |radial: f32, y: f32| dir * radial + Vec3::new(0.0, y, 0.0);
-        m.quad_double(
-            at(0.3, -0.9),
-            at(0.35, -2.0),
-            at(1.0, -2.3),
-            at(1.0, -1.8),
-        );
+        m.quad_double(at(0.3, -0.9), at(0.35, -2.0), at(1.0, -2.3), at(1.0, -1.8));
     }
     m
 }
@@ -275,7 +270,10 @@ mod tests {
             assert!(!m.vertices.is_empty(), "{name}: no vertices");
             assert_eq!(m.indices.len() % 3, 0, "{name}: partial triangle");
             for &i in &m.indices {
-                assert!((i as usize) < m.vertices.len(), "{name}: index out of range");
+                assert!(
+                    (i as usize) < m.vertices.len(),
+                    "{name}: index out of range"
+                );
             }
             for v in &m.vertices {
                 let len = Vec3::from_array(v.normal).length();
@@ -291,8 +289,16 @@ mod tests {
     fn craft_noses_point_along_positive_y() {
         for style in [CraftStyle::Dart, CraftStyle::Plane, CraftStyle::Rocket] {
             let m = craft(style);
-            let max_y = m.vertices.iter().map(|v| v.position[1]).fold(f32::MIN, f32::max);
-            let min_y = m.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
+            let max_y = m
+                .vertices
+                .iter()
+                .map(|v| v.position[1])
+                .fold(f32::MIN, f32::max);
+            let min_y = m
+                .vertices
+                .iter()
+                .map(|v| v.position[1])
+                .fold(f32::MAX, f32::min);
             assert!(max_y > 1.5, "{style:?}: nose too short ({max_y})");
             assert!(min_y < -1.5, "{style:?}: tail too short ({min_y})");
         }
@@ -304,8 +310,16 @@ mod tests {
         // the instance scale equals the arrow length in meters) and stay
         // narrow relative to its length.
         let m = arrow();
-        let max_y = m.vertices.iter().map(|v| v.position[1]).fold(f32::MIN, f32::max);
-        let min_y = m.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
+        let max_y = m
+            .vertices
+            .iter()
+            .map(|v| v.position[1])
+            .fold(f32::MIN, f32::max);
+        let min_y = m
+            .vertices
+            .iter()
+            .map(|v| v.position[1])
+            .fold(f32::MAX, f32::min);
         assert_eq!(max_y, 0.5);
         assert_eq!(min_y, -0.5);
         for axis in [0usize, 2] {
@@ -324,13 +338,24 @@ mod tests {
     #[test]
     fn line_is_unit_length_and_fixed_radius() {
         let m = line();
-        let max_y = m.vertices.iter().map(|v| v.position[1]).fold(f32::MIN, f32::max);
-        let min_y = m.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
+        let max_y = m
+            .vertices
+            .iter()
+            .map(|v| v.position[1])
+            .fold(f32::MIN, f32::max);
+        let min_y = m
+            .vertices
+            .iter()
+            .map(|v| v.position[1])
+            .fold(f32::MAX, f32::min);
         assert_eq!(max_y, 0.5);
         assert_eq!(min_y, -0.5);
         for v in &m.vertices {
             let r = (v.position[0].powi(2) + v.position[2].powi(2)).sqrt();
-            assert!((r - LINE_RADIUS).abs() < 1e-6, "radius {r} != {LINE_RADIUS}");
+            assert!(
+                (r - LINE_RADIUS).abs() < 1e-6,
+                "radius {r} != {LINE_RADIUS}"
+            );
         }
     }
 

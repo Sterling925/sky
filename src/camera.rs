@@ -109,9 +109,9 @@ mod tests {
     #[test]
     fn point_ahead_projects_to_clip_center() {
         for (az, target) in [
-            (0.0, Vec3::new(0.0, 100.0, 0.0)),   // north
-            (90.0, Vec3::new(100.0, 0.0, 0.0)),  // east
-            (180.0, Vec3::new(0.0, -100.0, 0.0)) // south
+            (0.0, Vec3::new(0.0, 100.0, 0.0)),    // north
+            (90.0, Vec3::new(100.0, 0.0, 0.0)),   // east
+            (180.0, Vec3::new(0.0, -100.0, 0.0)), // south
         ] {
             let vp = view_proj(&loc(0.0, 0.0, 0.0, 0.0, az, 0.0), 16.0 / 9.0);
             let clip = vp * target.extend(1.0);

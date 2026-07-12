@@ -34,7 +34,10 @@ fn main() -> Result<(), String> {
         name: "skyhawk".to_string(),
         style: CraftStyle::Plane,
         color: "red".to_string(),
-        flags: CraftFlags { lock: true, ..Default::default() },
+        flags: CraftFlags {
+            lock: true,
+            ..Default::default()
+        },
     };
     let rocket = Craft {
         location: Location {
@@ -55,7 +58,10 @@ fn main() -> Result<(), String> {
         name: "comet".to_string(),
         style: CraftStyle::Rocket,
         color: "blue".to_string(),
-        flags: CraftFlags { lock: true, ..Default::default() },
+        flags: CraftFlags {
+            lock: true,
+            ..Default::default()
+        },
     };
     // On the ground looking north, slightly up at the two craft — or an
     // override from the command line: `-- x y z pitch azimuth roll`.

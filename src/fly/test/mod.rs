@@ -5,9 +5,6 @@
 
 use super::*;
 
-/// Position tolerance in meters; angle tolerance in degrees.
-const EPS: f64 = 1e-9;
-
 fn loc(x: f64, y: f64, z: f64, p: f64, a: f64, r: f64) -> Location {
     Location { x, y, z, p, a, r }
 }
@@ -77,7 +74,11 @@ fn t3() {
     let b = loc(0.0, 0.0, 30.0, 0.0, 90.0, 0.0);
     let fly = flying(&cam, &b);
     let level = fly.camera(&b);
-    let tumbling = fly.camera(&Location { p: 60.0, r: -45.0, ..b });
+    let tumbling = fly.camera(&Location {
+        p: 60.0,
+        r: -45.0,
+        ..b
+    });
     assert_loc_close(&tumbling, &level);
     assert_close(level.r, 0.0, "roll");
 }

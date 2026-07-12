@@ -196,14 +196,20 @@ mod tests {
         assert!(loc.clamp_to_ground());
         assert_eq!(loc.z, 0.0);
         // Nothing but altitude changes.
-        assert_eq!((loc.x, loc.y, loc.p, loc.a, loc.r), (3.0, -4.0, 10.0, 90.0, -5.0));
+        assert_eq!(
+            (loc.x, loc.y, loc.p, loc.a, loc.r),
+            (3.0, -4.0, 10.0, 90.0, -5.0)
+        );
     }
 
     // t2: An altitude exactly at the ground plane is already valid: it is left
     // unchanged and the call reports no clamp (returns false).
     #[test]
     fn t2() {
-        let mut loc = Location { z: 0.0, ..Location::default() };
+        let mut loc = Location {
+            z: 0.0,
+            ..Location::default()
+        };
         assert!(!loc.clamp_to_ground());
         assert_eq!(loc.z, 0.0);
     }
@@ -212,7 +218,10 @@ mod tests {
     // the call reports no clamp (returns false).
     #[test]
     fn t3() {
-        let mut loc = Location { z: 42.0, ..Location::default() };
+        let mut loc = Location {
+            z: 42.0,
+            ..Location::default()
+        };
         assert!(!loc.clamp_to_ground());
         assert_eq!(loc.z, 42.0);
     }
@@ -221,7 +230,10 @@ mod tests {
     // so it is neither clamped nor reported; finiteness is enforced elsewhere.
     #[test]
     fn t4() {
-        let mut loc = Location { z: f64::NAN, ..Location::default() };
+        let mut loc = Location {
+            z: f64::NAN,
+            ..Location::default()
+        };
         assert!(!loc.clamp_to_ground());
         assert!(loc.z.is_nan());
     }
