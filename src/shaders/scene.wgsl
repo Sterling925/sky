@@ -131,6 +131,38 @@ fn fs_marker(in: MarkerOut) -> @location(0) vec4<f32> {
     return vec4<f32>(color, 1.0);
 }
 
+// --- Lock beams: instanced translucent HUD lines between the two craft ---
+
+struct LineOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) color: vec4<f32>, // rgb + opacity, passed straight through
+};
+
+@vertex
+fn vs_line(
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>, // unused: the beam is unlit
+    // Per-instance attributes; see LineInstance in shared.rs.
+    @location(2) i_center_len: vec4<f32>, // xyz beam center, w beam length
+    @location(3) i_rot: vec4<f32>,        // quaternion +y -> beam direction, xyzw
+    @location(4) i_color: vec4<f32>,      // rgb color, w opacity
+) -> LineOut {
+    var out: LineOut;
+    // Stretch the unit cylinder along its own +y by the beam length (the
+    // radius in x/z stays fixed), then orient and place it in the world.
+    let stretched = vec3<f32>(pos.x, pos.y * i_center_len.w, pos.z);
+    let world = quat_rotate(i_rot, stretched) + i_center_len.xyz;
+    out.clip = globals.view_proj * vec4<f32>(world, 1.0);
+    out.color = i_color;
+    return out;
+}
+
+@fragment
+fn fs_line(in: LineOut) -> @location(0) vec4<f32> {
+    // Flat, unlit, no fog: a constant-color HUD beam. Blended at its opacity.
+    return in.color;
+}
+
 // --- Sky background: a fullscreen triangle shaded by view direction ---
 
 struct SkyOut {

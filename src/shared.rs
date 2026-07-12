@@ -121,6 +121,24 @@ pub(crate) struct MarkerInstance {
     pub _pad: f32,
 }
 
+/// One connector line (a "lock" beam), laid out exactly as the per-instance
+/// vertex data the `vs_line` shader consumes (three Float32x4 attributes, the
+/// same layout as [`MarkerInstance`] so the vertex buffer layout is shared).
+///
+/// The line mesh is a unit-length `+y` cylinder of fixed radius; the shader
+/// scales its length by `center_len.w`, rotates it by `rotation`, and centers
+/// it at `center_len.xyz`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct LineInstance {
+    /// World position of the beam's center (xyz, meters ENU) and its length (w).
+    pub center_len: [f32; 4],
+    /// Quaternion (xyzw) rotating the mesh's `+y` axis to the beam direction.
+    pub rotation: [f32; 4],
+    /// Linear RGB color (xyz) and opacity (w).
+    pub color: [f32; 4],
+}
+
 /// Live state of one craft, plus visual parameters precomputed from [`Craft`].
 pub(crate) struct CraftState {
     loc: Location,
@@ -140,7 +158,7 @@ impl CraftState {
     pub fn new(craft: &Craft) -> CraftState {
         CraftState {
             loc: craft.location,
-            flags: CraftFlags::parse(&craft.flags),
+            flags: craft.flags,
             az_rate_ema_deg_s: 0.0,
             last_update: None,
             metrics: craft.metrics,
@@ -152,11 +170,11 @@ impl CraftState {
         }
     }
 
-    pub fn update_location(&mut self, loc: Location, flags: &str) {
+    pub fn update_location(&mut self, loc: Location, flags: CraftFlags) {
         self.update_location_at(loc, flags, Instant::now());
     }
 
-    fn update_location_at(&mut self, loc: Location, flags: &str, now: Instant) {
+    fn update_location_at(&mut self, loc: Location, flags: CraftFlags, now: Instant) {
         if let Some(last) = self.last_update {
             let dt = now.duration_since(last).as_secs_f64();
             if dt > 0.0 {
@@ -168,7 +186,7 @@ impl CraftState {
             }
         }
         self.loc = loc;
-        self.flags = CraftFlags::parse(flags);
+        self.flags = flags;
         self.last_update = Some(now);
     }
 
@@ -196,6 +214,7 @@ impl CraftState {
             color: self.color,
             scale: self.scale,
             glow: self.glow,
+            lock: self.flags.lock,
         }
     }
 }
@@ -208,6 +227,8 @@ pub(crate) struct CraftSnapshot {
     pub color: [f32; 3],
     pub scale: f32,
     pub glow: f32,
+    /// Whether this craft has the `lock` flag set (draws a connector line).
+    pub lock: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -242,7 +263,10 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn test_craft(flags: &str) -> Craft {
+    const AUTOBANK: CraftFlags = CraftFlags { autobank: true, lock: false };
+    const NO_FLAGS: CraftFlags = CraftFlags { autobank: false, lock: false };
+
+    fn test_craft(flags: CraftFlags) -> Craft {
         Craft {
             location: Location::default(),
             metrics: CraftMetrics {
@@ -255,7 +279,7 @@ mod tests {
             name: "test".into(),
             style: "plane".into(),
             color: "red".into(),
-            flags: flags.into(),
+            flags,
         }
     }
 
@@ -279,13 +303,13 @@ mod tests {
 
     #[test]
     fn autobank_banks_into_a_right_turn_including_wraparound() {
-        let mut c = CraftState::new(&test_craft("autobank"));
+        let mut c = CraftState::new(&test_craft(AUTOBANK));
         let t0 = Instant::now();
         // Heading crosses north: 358 -> 359 -> 0 -> 1, a steady right turn.
-        c.update_location_at(at(358.0), "autobank", t0);
+        c.update_location_at(at(358.0), AUTOBANK, t0);
         for (i, heading) in [359.0, 0.0, 1.0, 2.0].iter().enumerate() {
             let t = t0 + Duration::from_millis(100 * (i as u64 + 1));
-            c.update_location_at(at(*heading), "autobank", t);
+            c.update_location_at(at(*heading), AUTOBANK, t);
         }
         let roll = c.display_roll();
         assert!(roll > 5.0, "right turn should bank right, got {roll}");
@@ -294,13 +318,13 @@ mod tests {
 
     #[test]
     fn autobank_rate_is_clamped_by_rate_of_turn() {
-        let mut c = CraftState::new(&test_craft("autobank"));
+        let mut c = CraftState::new(&test_craft(AUTOBANK));
         let t0 = Instant::now();
-        c.update_location_at(at(0.0), "autobank", t0);
+        c.update_location_at(at(0.0), AUTOBANK, t0);
         // An absurd 170°-in-100ms turn must clamp to rate_of_turn (20°/s).
         for i in 1..=20u64 {
             let heading = wrap_deg(170.0 * i as f64);
-            c.update_location_at(at(heading), "autobank", t0 + Duration::from_millis(100 * i));
+            c.update_location_at(at(heading), AUTOBANK, t0 + Duration::from_millis(100 * i));
         }
         let max_expected =
             (60.0 * 20f64.to_radians() / GRAVITY).atan().to_degrees() + 1e-6;
@@ -313,16 +337,16 @@ mod tests {
 
     #[test]
     fn without_autobank_caller_roll_is_authoritative() {
-        let mut c = CraftState::new(&test_craft(""));
+        let mut c = CraftState::new(&test_craft(NO_FLAGS));
         let t0 = Instant::now();
-        c.update_location_at(at(0.0), "", t0);
+        c.update_location_at(at(0.0), NO_FLAGS, t0);
         c.update_location_at(
             Location {
                 a: 5.0,
                 r: -12.5,
                 ..Location::default()
             },
-            "",
+            NO_FLAGS,
             t0 + Duration::from_millis(100),
         );
         assert_eq!(c.display_roll(), -12.5);
@@ -330,8 +354,8 @@ mod tests {
 
     #[test]
     fn flags_can_change_per_update() {
-        let mut c = CraftState::new(&test_craft("autobank"));
-        c.update_location(Location { r: 30.0, ..Location::default() }, "");
+        let mut c = CraftState::new(&test_craft(AUTOBANK));
+        c.update_location(Location { r: 30.0, ..Location::default() }, NO_FLAGS);
         assert_eq!(c.display_roll(), 30.0, "flag cleared: caller roll wins");
     }
 
@@ -340,7 +364,7 @@ mod tests {
         assert_eq!(mass_scale(1000.0), 1.0);
         assert_eq!(mass_scale(1.0), 0.5);
         assert_eq!(mass_scale(1e9), 3.0);
-        let m = test_craft("").metrics;
+        let m = test_craft(NO_FLAGS).metrics;
         let g = thrust_glow(&m);
         assert!(g > 0.0 && g <= 1.0, "glow {g}");
         assert_eq!(
@@ -352,12 +376,12 @@ mod tests {
 
     #[test]
     fn snapshot_carries_latest_state() {
-        let shared = Shared::new(&test_craft("autobank"), &test_craft(""));
+        let shared = Shared::new(&test_craft(AUTOBANK), &test_craft(NO_FLAGS));
         {
             let mut scene = shared.scene.lock().unwrap();
             scene.craft[1].update_location(
                 Location { x: 5.0, z: 100.0, ..Location::default() },
-                "",
+                NO_FLAGS,
             );
             scene.camera = Location { y: -50.0, z: 20.0, ..Location::default() };
         }
@@ -366,6 +390,25 @@ mod tests {
         assert_eq!(snap.craft[1].loc.z, 100.0);
         assert_eq!(snap.camera.y, -50.0);
         assert_eq!(snap.craft[0].style, CraftStyle::Plane);
+    }
+
+    // The `lock` flag rides through into the snapshot the renderer sees, and
+    // tracks the latest per-update flags (it can be set and later cleared).
+    #[test]
+    fn snapshot_carries_lock_flag() {
+        let lock = CraftFlags { autobank: false, lock: true };
+        let shared = Shared::new(&test_craft(lock), &test_craft(NO_FLAGS));
+        let snap = shared.snapshot();
+        assert!(snap.craft[0].lock);
+        assert!(!snap.craft[1].lock);
+
+        shared
+            .scene
+            .lock()
+            .unwrap()
+            .craft[0]
+            .update_location(Location::default(), NO_FLAGS);
+        assert!(!shared.snapshot().craft[0].lock, "cleared flag must propagate");
     }
 
     #[test]
@@ -377,7 +420,7 @@ mod tests {
 
     #[test]
     fn add_markers_appends_and_bumps_generation() {
-        let shared = Shared::new(&test_craft(""), &test_craft(""));
+        let shared = Shared::new(&test_craft(NO_FLAGS), &test_craft(NO_FLAGS));
         let px = |x: f64| Location { x, ..Location::default() };
         {
             let mut scene = shared.scene.lock().unwrap();
@@ -402,7 +445,7 @@ mod tests {
 
     #[test]
     fn markers_resolve_color_size_and_pose() {
-        let shared = Shared::new(&test_craft(""), &test_craft(""));
+        let shared = Shared::new(&test_craft(NO_FLAGS), &test_craft(NO_FLAGS));
         let loc = Location {
             x: 10.0,
             y: -20.0,
@@ -423,7 +466,7 @@ mod tests {
 
     #[test]
     fn empty_marker_batch_is_a_noop() {
-        let shared = Shared::new(&test_craft(""), &test_craft(""));
+        let shared = Shared::new(&test_craft(NO_FLAGS), &test_craft(NO_FLAGS));
         let mut scene = shared.scene.lock().unwrap();
         scene.add_markers(&[], "red", 1.0);
         assert!(scene.markers.is_empty());
@@ -432,7 +475,7 @@ mod tests {
 
     #[test]
     fn closed_and_shutdown_flags() {
-        let shared = Shared::new(&test_craft(""), &test_craft(""));
+        let shared = Shared::new(&test_craft(NO_FLAGS), &test_craft(NO_FLAGS));
         assert!(!shared.is_closed());
         assert!(!shared.shutdown_requested());
         shared.set_closed();

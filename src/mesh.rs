@@ -118,6 +118,39 @@ pub fn arrow() -> MeshData {
     m
 }
 
+/// Radius of the connector line ("lock" beam), meters: half its 0.25 m diameter.
+pub const LINE_RADIUS: f32 = 0.125;
+
+/// A unit-length cylinder pointing along `+y`, centered on the origin (spanning
+/// `y = -0.5` to `y = +0.5`), of radius [`LINE_RADIUS`]. The lock-beam instance
+/// scales this along `+y` by the beam length in meters and leaves the radius
+/// fixed, so the drawn line is always [`LINE_RADIUS`] * 2 = 0.25 m thick.
+///
+/// Side panels only (no end caps): the beam is unlit and its ends sit inside
+/// the craft, so caps would never be seen.
+pub fn line() -> MeshData {
+    let mut m = MeshData::default();
+    const SIDES: usize = 8;
+    let ring = |y: f32| -> Vec<Vec3> {
+        (0..SIDES)
+            .map(|i| {
+                let theta = i as f32 / SIDES as f32 * std::f32::consts::TAU;
+                Vec3::new(LINE_RADIUS * theta.cos(), y, LINE_RADIUS * theta.sin())
+            })
+            .collect()
+    };
+    let bottom = ring(-0.5);
+    let top = ring(0.5);
+    for i in 0..SIDES {
+        let j = (i + 1) % SIDES;
+        // Outward radial direction for this panel (flat in the x-z plane).
+        let radial = (bottom[i] + bottom[j]) * Vec3::new(0.5, 0.0, 0.5);
+        m.quad(bottom[i], bottom[j], top[j], top[i], radial);
+    }
+    debug_assert_eq!(m.indices.len(), SIDES * 2 * 3, "line triangle count");
+    m
+}
+
 pub fn craft(style: CraftStyle) -> MeshData {
     match style {
         CraftStyle::Rocket => rocket(),
@@ -232,6 +265,7 @@ mod tests {
             ("plane", craft(CraftStyle::Plane)),
             ("rocket", craft(CraftStyle::Rocket)),
             ("arrow", arrow()),
+            ("line", line()),
         ]
     }
 
@@ -281,6 +315,22 @@ mod tests {
                 .map(|v| v.position[axis].abs())
                 .fold(f32::MIN, f32::max);
             assert!(extent <= 0.15, "axis {axis} half-width {extent}");
+        }
+    }
+
+    // The lock-beam cylinder must be unit length along y (so the instance
+    // scale equals the beam length in meters) and stay exactly LINE_RADIUS
+    // from the axis in x/z (so the drawn thickness is a fixed 0.25 m).
+    #[test]
+    fn line_is_unit_length_and_fixed_radius() {
+        let m = line();
+        let max_y = m.vertices.iter().map(|v| v.position[1]).fold(f32::MIN, f32::max);
+        let min_y = m.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
+        assert_eq!(max_y, 0.5);
+        assert_eq!(min_y, -0.5);
+        for v in &m.vertices {
+            let r = (v.position[0].powi(2) + v.position[2].powi(2)).sqrt();
+            assert!((r - LINE_RADIUS).abs() < 1e-6, "radius {r} != {LINE_RADIUS}");
         }
     }
 

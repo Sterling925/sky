@@ -4,7 +4,7 @@
 //! Integration test: renders a frame offscreen and sanity-checks the pixels.
 //! Skips (with a message) when no GPU adapter is available.
 
-use sky::{Craft, CraftMetrics, Location};
+use sky::{Craft, CraftFlags, CraftMetrics, Location};
 
 fn test_craft(style: &str, color: &str, x: f64) -> Craft {
     Craft {
@@ -26,7 +26,7 @@ fn test_craft(style: &str, color: &str, x: f64) -> Craft {
         name: format!("test-{style}"),
         style: style.to_string(),
         color: color.to_string(),
-        flags: String::new(),
+        flags: CraftFlags::default(),
     }
 }
 
@@ -99,6 +99,49 @@ fn offscreen_frame_shows_grass_below_and_sky_above() {
         }
     }
     assert!(reddish > 10, "red craft not visible ({reddish} px); {}", dump());
+}
+
+#[test]
+fn lock_beam_changes_the_frame() {
+    // Rendering is deterministic for fixed inputs, so the only difference
+    // between these two frames is craft A's `lock` flag: any changed pixel is
+    // the connector beam. Skips when no GPU adapter is available.
+    let camera = Location { z: 8.0, ..Location::default() };
+    let (w, h) = (256u32, 256u32);
+    let a_plain = test_craft("plane", "red", -10.0);
+    let b = test_craft("rocket", "blue", 10.0);
+
+    let baseline = match sky::render_offscreen(&a_plain, &b, &camera, w, h) {
+        Ok(p) => p,
+        Err(e) if e.contains("adapter") => {
+            eprintln!("SKIPPED: no GPU adapter available ({e})");
+            return;
+        }
+        Err(e) => panic!("render_offscreen failed: {e}"),
+    };
+
+    // Same scene, but craft A (red) locks onto B: a translucent red beam.
+    let mut a_locked = a_plain.clone();
+    a_locked.flags = CraftFlags { lock: true, ..Default::default() };
+    let locked =
+        sky::render_offscreen(&a_locked, &b, &camera, w, h).expect("second render");
+
+    let mut changed = 0u32;
+    let mut redder = 0u32;
+    for (base, lock) in baseline.chunks_exact(4).zip(locked.chunks_exact(4)) {
+        if base[0..3] != lock[0..3] {
+            changed += 1;
+            // The beam is red, so the blended pixels gain red over the baseline.
+            if lock[0] as i32 > base[0] as i32 {
+                redder += 1;
+            }
+        }
+    }
+    assert!(changed > 50, "lock beam changed too few pixels ({changed})");
+    assert!(
+        redder > changed / 2,
+        "changed pixels are not red-shifted ({redder}/{changed})"
+    );
 }
 
 #[test]

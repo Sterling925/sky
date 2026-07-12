@@ -12,7 +12,7 @@
 use std::fs::File;
 use std::io::BufWriter;
 
-use sky::{Craft, CraftMetrics, Location};
+use sky::{Craft, CraftFlags, CraftMetrics, Location};
 
 fn main() -> Result<(), String> {
     let plane = Craft {
@@ -34,7 +34,7 @@ fn main() -> Result<(), String> {
         name: "skyhawk".to_string(),
         style: "plane".to_string(),
         color: "red".to_string(),
-        flags: String::new(),
+        flags: CraftFlags { lock: true, ..Default::default() },
     };
     let rocket = Craft {
         location: Location {
@@ -55,7 +55,7 @@ fn main() -> Result<(), String> {
         name: "comet".to_string(),
         style: "rocket".to_string(),
         color: "blue".to_string(),
-        flags: String::new(),
+        flags: CraftFlags { lock: true, ..Default::default() },
     };
     // On the ground looking north, slightly up at the two craft — or an
     // override from the command line: `-- x y z pitch azimuth roll`.

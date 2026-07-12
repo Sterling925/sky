@@ -4,11 +4,11 @@
 //! The wgpu renderer: pipelines, uniforms, and the per-frame draw path shared
 //! by the window surface and offscreen textures.
 
-use glam::Mat4;
+use glam::{Mat4, Quat, Vec3};
 
 use crate::camera;
 use crate::mesh::{self, MeshData, Vertex};
-use crate::shared::{MarkerInstance, SceneSnapshot};
+use crate::shared::{LineInstance, MarkerInstance, SceneSnapshot};
 use crate::types::CraftStyle;
 
 /// Ground plane half-extent, meters.
@@ -25,6 +25,10 @@ pub(crate) const SKY_COLOR: wgpu::Color = wgpu::Color {
 const OBJECT_SLOT: u64 = 256;
 /// Object slots: ground, craft a, craft b.
 const OBJECT_COUNT: u64 = 3;
+/// Opacity of the "lock" connector beams (0 = transparent, 1 = opaque).
+const LINE_OPACITY: f32 = 0.5;
+/// Most connector beams drawn at once: one per craft (both may set `lock`).
+const MAX_LINES: usize = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -92,6 +96,12 @@ pub(crate) struct Renderer {
     marker_count: u32,
     /// Scene generation of the last instance-buffer upload.
     last_marker_gen: u64,
+    /// Translucent always-on-top pipeline for the "lock" connector beams.
+    line_pipeline: wgpu::RenderPipeline,
+    line_mesh: GpuMesh,
+    /// Per-instance beam data, rebuilt every frame (capacity [`MAX_LINES`]).
+    line_instances: wgpu::Buffer,
+    line_count: u32,
     sample_count: u32,
     /// Lazily (re)created whenever the target size changes.
     depth: Option<((u32, u32), wgpu::TextureView)>,
@@ -324,12 +334,77 @@ impl Renderer {
             cache: None,
         });
 
+        // Lock beams: the same instanced cylinder as a marker, but translucent
+        // (alpha blended) and always-on-top (depth test always passes and never
+        // writes), so the beam reads as a HUD line over the scene. Shares the
+        // marker's vertex-buffer layout (mesh verts + three Float32x4 instance
+        // attributes) and the globals-only bind group.
+        let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky-line-pipeline"),
+            layout: Some(&sky_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_line"),
+                compilation_options: Default::default(),
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<LineInstance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![
+                            2 => Float32x4, 3 => Float32x4, 4 => Float32x4
+                        ],
+                    }),
+                ],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_line"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: sample_count,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+
         let meshes = [
             GpuMesh::new(device, &mesh::ground(GROUND_HALF_SIZE), "sky-ground"),
             GpuMesh::new(device, &mesh::craft(styles[0]), "sky-craft-a"),
             GpuMesh::new(device, &mesh::craft(styles[1]), "sky-craft-b"),
         ];
         let marker_mesh = GpuMesh::new(device, &mesh::arrow(), "sky-marker");
+        let line_mesh = GpuMesh::new(device, &mesh::line(), "sky-line");
+        let line_instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sky-line-instances"),
+            size: (MAX_LINES * size_of::<LineInstance>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         Renderer {
             device: device.clone(),
@@ -347,6 +422,10 @@ impl Renderer {
             marker_capacity: 0,
             marker_count: 0,
             last_marker_gen: 0,
+            line_pipeline,
+            line_mesh,
+            line_instances,
+            line_count: 0,
             sample_count,
             depth: None,
             msaa: None,
@@ -395,6 +474,10 @@ impl Renderer {
             self.upload_markers(&snap.markers);
             self.last_marker_gen = snap.marker_gen;
         }
+
+        // Lock beams depend on the craft's live positions, so they are rebuilt
+        // every frame (there are at most MAX_LINES of them).
+        self.upload_lines(&line_instances(snap));
 
         let mut encoder = self
             .device
@@ -451,6 +534,17 @@ impl Renderer {
                 pass.set_index_buffer(self.marker_mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
                 pass.draw_indexed(0..self.marker_mesh.index_count, 0, 0..self.marker_count);
             }
+
+            // Lock beams last: translucent and always-on-top, so they composite
+            // over the opaque scene and the markers. Reuses the globals bind
+            // group set above.
+            if self.line_count > 0 {
+                pass.set_pipeline(&self.line_pipeline);
+                pass.set_vertex_buffer(0, self.line_mesh.vertices.slice(..));
+                pass.set_vertex_buffer(1, self.line_instances.slice(..));
+                pass.set_index_buffer(self.line_mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+                pass.draw_indexed(0..self.line_mesh.index_count, 0, 0..self.line_count);
+            }
         }
         self.queue.submit([encoder.finish()]);
     }
@@ -471,6 +565,16 @@ impl Renderer {
             self.queue.write_buffer(buf, 0, bytemuck::cast_slice(markers));
         }
         self.marker_count = markers.len() as u32;
+    }
+
+    /// Writes this frame's lock beams into the fixed-capacity instance buffer.
+    fn upload_lines(&mut self, lines: &[LineInstance]) {
+        debug_assert!(lines.len() <= MAX_LINES, "too many lock beams: {}", lines.len());
+        if !lines.is_empty() {
+            self.queue
+                .write_buffer(&self.line_instances, 0, bytemuck::cast_slice(lines));
+        }
+        self.line_count = lines.len() as u32;
     }
 
     /// (Re)creates the depth and MSAA textures when the target size changes.
@@ -516,5 +620,123 @@ fn craft_uniform(craft: &crate::shared::CraftSnapshot) -> ModelUniform {
         model: camera::model_matrix(&craft.loc, craft.scale).to_cols_array_2d(),
         color: [craft.color[0], craft.color[1], craft.color[2], 1.0],
         params: [craft.glow, 0.0, 0.0, 0.0],
+    }
+}
+
+/// Builds the "lock" connector beams for the current frame from the two craft.
+///
+/// A craft with `lock` set draws a beam to the other craft in its own color; if
+/// both craft are locked, each beam stops at the A<->B midpoint so the two
+/// colors split the line at the middle. Coincident-craft beams are skipped.
+/// Kept GPU-free so the split-at-midpoint logic can be unit tested.
+fn line_instances(snap: &SceneSnapshot) -> Vec<LineInstance> {
+    let (a, b) = (&snap.craft[0], &snap.craft[1]);
+    if !a.lock && !b.lock {
+        return Vec::new();
+    }
+    let pa = camera::position(&a.loc);
+    let pb = camera::position(&b.loc);
+    let both = a.lock && b.lock;
+    let mid = (pa + pb) * 0.5;
+    let mut lines = Vec::with_capacity(MAX_LINES);
+    if a.lock {
+        lines.extend(beam(pa, if both { mid } else { pb }, a.color));
+    }
+    if b.lock {
+        lines.extend(beam(pb, if both { mid } else { pa }, b.color));
+    }
+    lines
+}
+
+/// One beam from `from` to `to` in linear-RGB `color`, or `None` if the two
+/// endpoints coincide (nothing meaningful to draw).
+fn beam(from: Vec3, to: Vec3, color: [f32; 3]) -> Option<LineInstance> {
+    let delta = to - from;
+    let length = delta.length();
+    if length <= 1e-4 {
+        return None;
+    }
+    let rotation = Quat::from_rotation_arc(Vec3::Y, delta / length);
+    let center = (from + to) * 0.5;
+    Some(LineInstance {
+        center_len: [center.x, center.y, center.z, length],
+        rotation: rotation.to_array(),
+        color: [color[0], color[1], color[2], LINE_OPACITY],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::{CraftSnapshot, SceneSnapshot};
+    use crate::types::Location;
+    use std::sync::Arc;
+
+    const RED: [f32; 3] = [1.0, 0.0, 0.0];
+    const BLUE: [f32; 3] = [0.0, 0.0, 1.0];
+
+    fn craft_at(x: f64, color: [f32; 3], lock: bool) -> CraftSnapshot {
+        CraftSnapshot {
+            loc: Location { x, z: 10.0, ..Location::default() },
+            style: CraftStyle::Dart,
+            color,
+            scale: 1.0,
+            glow: 0.0,
+            lock,
+        }
+    }
+
+    fn snap(a: CraftSnapshot, b: CraftSnapshot) -> SceneSnapshot {
+        SceneSnapshot {
+            craft: [a, b],
+            camera: Location::default(),
+            markers: Arc::new(Vec::new()),
+            marker_gen: 0,
+        }
+    }
+
+    // t1: With neither craft locked, no connector beams are produced.
+    #[test]
+    fn t1() {
+        let s = snap(craft_at(-10.0, RED, false), craft_at(10.0, BLUE, false));
+        assert!(line_instances(&s).is_empty());
+    }
+
+    // t2: One craft locked yields a single full-length beam in that craft's
+    // color at the configured opacity, centered on the A<->B midpoint.
+    #[test]
+    fn t2() {
+        let s = snap(craft_at(-10.0, RED, true), craft_at(10.0, BLUE, false));
+        let lines = line_instances(&s);
+        assert_eq!(lines.len(), 1);
+        let l = lines[0];
+        assert_eq!(l.color, [1.0, 0.0, 0.0, LINE_OPACITY]);
+        // Full separation is 20 m; the beam center sits at the origin midpoint.
+        assert!((l.center_len[3] - 20.0).abs() < 1e-3, "length {}", l.center_len[3]);
+        assert!(l.center_len[0].abs() < 1e-3, "center x {}", l.center_len[0]);
+    }
+
+    // t3: Both craft locked yields two half-length beams, one per craft color,
+    // that meet at the A<->B midpoint (red on A's side, blue on B's side).
+    #[test]
+    fn t3() {
+        let s = snap(craft_at(-10.0, RED, true), craft_at(10.0, BLUE, true));
+        let lines = line_instances(&s);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].color, [1.0, 0.0, 0.0, LINE_OPACITY]);
+        assert_eq!(lines[1].color, [0.0, 0.0, 1.0, LINE_OPACITY]);
+        for l in &lines {
+            assert!((l.center_len[3] - 10.0).abs() < 1e-3, "half length {}", l.center_len[3]);
+        }
+        assert!((lines[0].center_len[0] + 5.0).abs() < 1e-3, "red x {}", lines[0].center_len[0]);
+        assert!((lines[1].center_len[0] - 5.0).abs() < 1e-3, "blue x {}", lines[1].center_len[0]);
+    }
+
+    // t4: A locked craft coincident with the other produces no beam (the
+    // degenerate zero-length segment is skipped).
+    #[test]
+    fn t4() {
+        let s = snap(craft_at(0.0, RED, true), craft_at(0.0, BLUE, false));
+        assert!(line_instances(&s).is_empty());
     }
 }

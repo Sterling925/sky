@@ -3,7 +3,11 @@
 
 //! Windowed demo: two craft flying circles over the field while the caller
 //! drives the loop at ~60 Hz, exactly as a game embedding this library would.
-//! Both craft leave a trail of persistent arrow markers behind them.
+//! Both craft leave a trail of persistent arrow markers behind them. Each craft
+//! also sets the `lock` flag whenever the other is within a 40-degree cone of
+//! its nose, drawing a translucent connector line (red on the plane's half,
+//! blue on the rocket's half, meeting at the midpoint) that switches off when
+//! they point away from each other.
 //!
 //! ```sh
 //! cargo run --example demo
@@ -14,7 +18,11 @@
 use std::f64::consts::TAU;
 use std::time::{Duration, Instant};
 
-use sky::{Craft, CraftMetrics, Location, Sky};
+use sky::{Craft, CraftFlags, CraftMetrics, Location, Sky};
+
+/// A craft locks onto the other only while the other lies within this many
+/// degrees of its nose direction (the half-angle of the lock cone).
+const LOCK_CONE_DEG: f64 = 40.0;
 
 /// Position/heading on a horizontal circle at time `t`. Positive `period`
 /// flies clockwise (compass-wise); negative flies counterclockwise.
@@ -51,6 +59,29 @@ fn pointing_along(pos: &impl Fn(f64) -> (f64, f64, f64), t: f64) -> Location {
     Location { x, y, z, p, a, r: 0.0 }
 }
 
+/// The craft's nose as a unit vector in world ENU (east, north, up), from its
+/// pitch and azimuth. Azimuth is compass degrees clockwise from north; north is
+/// `+y`, east is `+x`, so the horizontal heading is `(sin az, cos az)`.
+fn nose_direction(loc: &Location) -> (f64, f64, f64) {
+    let (a, p) = (loc.a.to_radians(), loc.p.to_radians());
+    (p.cos() * a.sin(), p.cos() * a.cos(), p.sin())
+}
+
+/// True if `other` lies within [`LOCK_CONE_DEG`] of where `craft` is pointing:
+/// the angle between the craft's nose and the line of sight to `other` is at
+/// most that many degrees. Coincident craft count as out of cone.
+fn within_lock_cone(craft: &Location, other: &Location) -> bool {
+    let (nx, ny, nz) = nose_direction(craft);
+    let (dx, dy, dz) = (other.x - craft.x, other.y - craft.y, other.z - craft.z);
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+    if dist < 1e-6 {
+        return false;
+    }
+    // nose is unit length, so this dot product is the cosine of the angle.
+    let cos_angle = (nx * dx + ny * dy + nz * dz) / dist;
+    cos_angle.clamp(-1.0, 1.0).acos().to_degrees() <= LOCK_CONE_DEG
+}
+
 fn main() -> Result<(), String> {
     let plane = Craft {
         location: Location { y: 80.0, z: 15.0, ..Default::default() },
@@ -64,7 +95,7 @@ fn main() -> Result<(), String> {
         name: "skyhawk".to_string(),
         style: "plane".to_string(),
         color: "red".to_string(),
-        flags: "autobank".to_string(),
+        flags: CraftFlags { autobank: true, lock: true },
     };
     let rocket = Craft {
         location: Location { y: 120.0, z: 30.0, ..Default::default() },
@@ -78,7 +109,7 @@ fn main() -> Result<(), String> {
         name: "comet".to_string(),
         style: "rocket".to_string(),
         color: "blue".to_string(),
-        flags: "autobank".to_string(),
+        flags: CraftFlags { autobank: true, lock: true },
     };
 
     println!("opening window... close it to exit");
@@ -125,8 +156,18 @@ fn main() -> Result<(), String> {
             rocket_trail.push(rocket_loc);
         }
 
+        // Each craft locks onto the other only while the other is inside the
+        // lock cone of its nose; otherwise its lock line switches off.
+        let plane_flags = CraftFlags {
+            autobank: true,
+            lock: within_lock_cone(&plane_loc, &rocket_loc),
+        };
+        let rocket_flags = CraftFlags {
+            autobank: true,
+            lock: within_lock_cone(&rocket_loc, &plane_loc),
+        };
         let mut updated = sky
-            .update(plane_loc, "autobank".to_string(), rocket_loc, "autobank".to_string())
+            .update(plane_loc, plane_flags, rocket_loc, rocket_flags)
             .and_then(|_| sky.render(camera));
         if updated.is_ok() && t >= next_flush {
             next_flush = t + 2.0;

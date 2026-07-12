@@ -5,8 +5,7 @@
 Sky is a Rust crate that renders a window showing two craft flying above a
 grassy field, in a simple video-game style — each craft rendered as a plane,
 rocket, or plain elongated triangle. Rendering is built on
-[wgpu](https://docs.rs/wgpu/latest/wgpu/) and targets local Linux desktops
-with an Nvidia GPU.
+[wgpu](https://docs.rs/wgpu/latest/wgpu/).
 
 ![example frame](sky_frame.png)
 

@@ -75,9 +75,8 @@ pub struct Craft {
     /// Render color: a name like `"blue"`, `"red"`, or `"#rrggbb"` hex.
     /// Unknown colors fall back to gray.
     pub color: String,
-    /// Comma-separated visual specializers. Currently supported:
-    /// `"autobank"` (bank cosmetically into turns). Unknown flags are ignored.
-    pub flags: String,
+    /// Visual specializer flags for this craft. See [`CraftFlags`].
+    pub flags: CraftFlags,
 }
 
 /// Which mesh to render for a craft.
@@ -99,23 +98,19 @@ impl CraftStyle {
     }
 }
 
-/// Parsed visual specializer flags.
+/// Visual specializer flags for a craft.
+///
+/// Construct with a struct literal, filling only the flags you want and letting
+/// [`Default`] clear the rest, e.g. `CraftFlags { lock: true, ..Default::default() }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct CraftFlags {
+pub struct CraftFlags {
+    /// Bank cosmetically into turns: a coordinated-turn roll is inferred from
+    /// the craft's turn rate and used instead of the caller-supplied roll.
     pub autobank: bool,
-}
-
-impl CraftFlags {
-    /// Parses a comma-separated flags string; unknown flags are ignored.
-    pub fn parse(flags: &str) -> CraftFlags {
-        let mut parsed = CraftFlags::default();
-        for flag in flags.split(',') {
-            if flag.trim().eq_ignore_ascii_case("autobank") {
-                parsed.autobank = true;
-            }
-        }
-        parsed
-    }
+    /// Draw a translucent 0.25 m line from this craft to the other craft, in
+    /// this craft's color. If both craft set it, each colors its own half of
+    /// the line (meeting at the midpoint).
+    pub lock: bool,
 }
 
 /// Parses a color name or `#rrggbb` hex string into linear RGB for the shader.
@@ -216,14 +211,6 @@ mod tests {
         assert_eq!(CraftStyle::parse(" Plane "), CraftStyle::Plane);
         assert_eq!(CraftStyle::parse("quad_copter"), CraftStyle::Dart);
         assert_eq!(CraftStyle::parse(""), CraftStyle::Dart);
-    }
-
-    #[test]
-    fn flags_parse_ignores_unknown() {
-        assert!(CraftFlags::parse("autobank").autobank);
-        assert!(CraftFlags::parse("smoke, AutoBank ,shiny").autobank);
-        assert!(!CraftFlags::parse("").autobank);
-        assert!(!CraftFlags::parse("smoke,shiny").autobank);
     }
 
     #[test]

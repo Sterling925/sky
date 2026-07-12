@@ -58,7 +58,7 @@ use std::time::Duration;
 use shared::Shared;
 
 pub use offscreen::render_offscreen;
-pub use types::{Craft, CraftMetrics, Location};
+pub use types::{Craft, CraftFlags, CraftMetrics, Location};
 
 /// A window rendering two craft above a grassy field.
 ///
@@ -115,9 +115,9 @@ impl Sky {
 
     /// Publishes new craft locations for the render thread's next frame.
     ///
-    /// Non-blocking; the most recent values win. `flags` is a comma-separated
-    /// list of visual specializers (currently `"autobank"`); unknown flags are
-    /// ignored.
+    /// Non-blocking; the most recent values win. Each craft's [`CraftFlags`]
+    /// select per-frame visual specializers (autobank, lock) and may change
+    /// from call to call.
     ///
     /// # Errors
     ///
@@ -127,17 +127,17 @@ impl Sky {
     pub fn update(
         &self,
         mut craft_a_location: Location,
-        craft_a_flags: String,
+        craft_a_flags: CraftFlags,
         mut craft_b_location: Location,
-        craft_b_flags: String,
+        craft_b_flags: CraftFlags,
     ) -> Result<(), String> {
         self.check_open()?;
         let below_ground =
             craft_a_location.clamp_to_ground() | craft_b_location.clamp_to_ground();
         {
             let mut scene = self.shared.scene.lock().unwrap();
-            scene.craft[0].update_location(craft_a_location, &craft_a_flags);
-            scene.craft[1].update_location(craft_b_location, &craft_b_flags);
+            scene.craft[0].update_location(craft_a_location, craft_a_flags);
+            scene.craft[1].update_location(craft_b_location, craft_b_flags);
         }
         if below_ground {
             return Err(

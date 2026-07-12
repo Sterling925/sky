@@ -150,7 +150,7 @@ fn read_texture_rgba8(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::CraftMetrics;
+    use crate::types::{CraftFlags, CraftMetrics};
 
     /// A gray craft parked far away so it cannot influence the frame center.
     fn distant_craft() -> Craft {
@@ -170,7 +170,7 @@ mod tests {
             name: "test".to_string(),
             style: "dart".to_string(),
             color: "gray".to_string(),
-            flags: String::new(),
+            flags: CraftFlags::default(),
         }
     }
 
