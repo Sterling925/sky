@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
+
 //! # Sky
 //!
 //! Renders a window showing two craft flying above a grassy field, in a simple

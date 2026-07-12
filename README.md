@@ -1,22 +1,18 @@
 # Sky
 
-
 ## About
 
-This project is a rust crate/library that renders a window showing two objects flying in the sky above a surface.
-The surface just looks like a grassy field or planes, similar to a video game style.
-The objects flying just look like basic model planes or rockets in a similar video game style.
-The simplest option is the objects are just 3D elongated triangles.
+Sky is a Rust crate that renders a window showing two craft flying above a
+grassy field, in a simple video-game style — each craft rendered as a plane,
+rocket, or plain elongated triangle. Rendering is built on
+[wgpu](https://docs.rs/wgpu/latest/wgpu/) and targets local Linux desktops
+with an Nvidia GPU.
 
-The image window is rendered by Rust crate [WGPU](https://docs.rs/wgpu/latest/wgpu/).
-
-This project targets local desktops running in Linux with Nvidia GPU's.
-
-![example frame](sky/sky_frame.png)
+![example frame](sky_frame.png)
 
 ## How to use
 
-The library lives in [`sky/`](sky/). It provides a basic API around these types:
+This crate provides a basic API around these types:
 
 ```rust
 pub struct Location {
@@ -74,8 +70,8 @@ loop {
 }
 ```
 
-See [`sky/examples/demo.rs`](sky/examples/demo.rs) for a complete runnable
-version of the loop above (`cargo run --example demo`).
+See [`examples/demo.rs`](examples/demo.rs) for a complete runnable version of
+the loop above (`cargo run --example demo`).
 
 ### Design notes
 
@@ -113,8 +109,13 @@ let pixels: Vec<u8> = sky::render_offscreen(&craft_a, &craft_b, &camera, 1280, 7
 ## Development
 
 ```sh
-cd sky
 cargo test                     # unit tests + a GPU integration test (skips without a GPU)
 cargo run --example headless   # render one frame to sky_frame.png without a window
 cargo run --example demo       # open the window (requires a desktop session)
 ```
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option. This is a personal, experimental
+project — see [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
+
 //! The background render thread: owns the winit event loop, the window, the
 //! wgpu surface, and redraws continuously at the display refresh rate.
 //!

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
+
 //! Windowed demo: two craft flying circles over the field while the caller
 //! drives the loop at ~60 Hz, exactly as a game embedding this library would.
 //! Both craft leave a trail of persistent arrow markers behind them.

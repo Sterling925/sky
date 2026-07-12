@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
+
 //! Public data types and small parsing helpers (colors, flags, styles).
 
 /// A position and orientation in the world.

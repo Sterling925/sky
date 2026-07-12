@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
+
 //! State shared between the caller-facing API and the render thread.
 //!
 //! The scene is a mutex-guarded latest-value snapshot: `update()`/`render()`

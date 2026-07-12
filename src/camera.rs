@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
+
 //! Pure pose and camera math (no wgpu types).
 //!
 //! World: right-handed ENU — `+x` east, `+y` north, `+z` up.

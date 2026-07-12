@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
+
 //! Integration test: renders a frame offscreen and sanity-checks the pixels.
 //! Skips (with a message) when no GPU adapter is available.
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
+
 //! Renders one frame without a window and writes it to `sky_frame.png`.
 //!
 //! Useful for checking the renderer on machines with no display attached:

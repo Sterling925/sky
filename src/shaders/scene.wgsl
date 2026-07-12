@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: 2026 https://github.com/Sterling925
+
 // Scene shader: one pipeline draws the ground and the craft, branching on
 // params.y (shading mode). Colors are linear; the sRGB target encodes them.
 
