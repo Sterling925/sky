@@ -329,8 +329,12 @@ impl Gfx {
             snapshot.camera = self.fly.camera(&snapshot.craft[1].loc);
         }
         let view = frame.texture.create_view(&Default::default());
-        self.renderer
-            .render_frame(&view, (self.config.width, self.config.height), &snapshot);
+        self.renderer.render_frame(
+            &view,
+            (self.config.width, self.config.height),
+            &snapshot,
+            config::HUD_CORNERS,
+        );
         self.window.pre_present_notify();
         self.queue.present(frame);
 

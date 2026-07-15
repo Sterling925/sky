@@ -163,6 +163,34 @@ fn fs_line(in: LineOut) -> @location(0) vec4<f32> {
     return in.color;
 }
 
+// --- HUD: screen-space stroke quads drawn over everything ---
+
+struct HudOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) color: vec4<f32>, // rgb + opacity, passed straight through
+};
+
+@vertex
+fn vs_hud(
+    // See HudVertex in hud/mod.rs. Positions arrive already in normalized
+    // device coordinates - the HUD is laid out in pixels on the CPU, which is
+    // where the window size is known - so there is nothing to transform and
+    // this pipeline reads no uniforms.
+    @location(0) pos: vec2<f32>,
+    @location(1) color: vec4<f32>,
+) -> HudOut {
+    var out: HudOut;
+    out.clip = vec4<f32>(pos, 0.0, 1.0);
+    out.color = color;
+    return out;
+}
+
+@fragment
+fn fs_hud(in: HudOut) -> @location(0) vec4<f32> {
+    // Flat, unlit, no fog: constant-color strokes. Blended at their opacity.
+    return in.color;
+}
+
 // --- Sky background: a fullscreen triangle shaded by view direction ---
 
 struct SkyOut {

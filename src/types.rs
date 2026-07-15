@@ -83,38 +83,45 @@ pub struct Craft {
 /// Which mesh to render for a [`Craft`].
 ///
 /// Parse one from a name with [`str::parse`] (case-insensitive, surrounding
-/// whitespace ignored); any unrecognized name yields [`CraftStyle::Dart`], which
-/// is also the [`Default`]:
+/// whitespace ignored); any unrecognized name yields [`CraftStyle::Plane`],
+/// which is also the [`Default`]:
 ///
 /// ```
 /// use sky::CraftStyle;
 /// assert_eq!("rocket".parse(), Ok(CraftStyle::Rocket));
-/// assert_eq!("wing-nut".parse(), Ok(CraftStyle::Dart));
-/// assert_eq!(CraftStyle::default(), CraftStyle::Dart);
+/// assert_eq!("balloon".parse(), Ok(CraftStyle::Balloon));
+/// assert_eq!("wing-nut".parse(), Ok(CraftStyle::Plane));
+/// assert_eq!(CraftStyle::default(), CraftStyle::Plane);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CraftStyle {
     /// A rocket with fins and an engine glow.
     Rocket,
-    /// A winged plane.
-    Plane,
-    /// A plain elongated 3D triangle. The default, and the fallback for any
-    /// unrecognized style name.
+    /// A winged plane. The default, and the fallback for any unrecognized
+    /// style name.
     #[default]
-    Dart,
+    Plane,
+    /// A small blimp: a rounded envelope with tail fins and a slung gondola.
+    Balloon,
+    /// A quadcopter: an X-shaped frame with a propeller at each arm tip.
+    Quadcopter,
 }
 
 impl FromStr for CraftStyle {
     type Err = std::convert::Infallible;
 
     /// Maps a style name to its variant, case-insensitively and ignoring
-    /// surrounding whitespace; unrecognized names map to [`CraftStyle::Dart`].
+    /// surrounding whitespace; unrecognized names map to [`CraftStyle::Plane`].
     /// Never fails (the error type is [`Infallible`](std::convert::Infallible)).
     fn from_str(style: &str) -> Result<CraftStyle, Self::Err> {
         Ok(match style.trim().to_ascii_lowercase().as_str() {
             "rocket" => CraftStyle::Rocket,
+            "balloon" => CraftStyle::Balloon,
+            "quadcopter" => CraftStyle::Quadcopter,
+            // "plane" reaches the same variant as the fallback, but naming it
+            // keeps the mapping from depending on what the fallback happens to be.
             "plane" => CraftStyle::Plane,
-            _ => CraftStyle::Dart,
+            _ => CraftStyle::Plane,
         })
     }
 }
@@ -132,6 +139,10 @@ pub struct CraftFlags {
     /// this craft's color. If both craft set it, each colors its own half of
     /// the line (meeting at the midpoint).
     pub lock: bool,
+    /// Draw this craft's heads-up display panel, in this craft's color. Which
+    /// corner it is anchored to is fixed at compile time (`config::HUD_CORNERS`);
+    /// this flag is only whether the panel is drawn at all.
+    pub hud: bool,
 }
 
 /// Parses a color name or `#rrggbb` hex string into linear RGB for the shader.
@@ -239,12 +250,17 @@ mod tests {
     }
 
     #[test]
-    fn styles_parse_case_insensitively_with_dart_fallback() {
+    fn styles_parse_case_insensitively_with_plane_fallback() {
         assert_eq!("rocket".parse(), Ok(CraftStyle::Rocket));
         assert_eq!(" Plane ".parse(), Ok(CraftStyle::Plane));
-        assert_eq!("quad_copter".parse(), Ok(CraftStyle::Dart));
-        assert_eq!("".parse(), Ok(CraftStyle::Dart));
-        assert_eq!(CraftStyle::default(), CraftStyle::Dart);
+        assert_eq!("BALLOON".parse(), Ok(CraftStyle::Balloon));
+        assert_eq!(" quadcopter".parse(), Ok(CraftStyle::Quadcopter));
+        // Only the exact name parses: near-misses fall back like any other
+        // unrecognized name.
+        assert_eq!("quad_copter".parse(), Ok(CraftStyle::Plane));
+        assert_eq!("wing-nut".parse(), Ok(CraftStyle::Plane));
+        assert_eq!("".parse(), Ok(CraftStyle::Plane));
+        assert_eq!(CraftStyle::default(), CraftStyle::Plane);
     }
 
     #[test]

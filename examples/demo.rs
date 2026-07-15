@@ -109,6 +109,7 @@ fn main() -> Result<(), String> {
         flags: CraftFlags {
             autobank: true,
             lock: true,
+            hud: true,
         },
     };
     let rocket = Craft {
@@ -130,6 +131,7 @@ fn main() -> Result<(), String> {
         flags: CraftFlags {
             autobank: true,
             lock: true,
+            hud: true,
         },
     };
 
@@ -178,14 +180,17 @@ fn main() -> Result<(), String> {
         }
 
         // Each craft locks onto the other only while the other is inside the
-        // lock cone of its nose; otherwise its lock line switches off.
+        // lock cone of its nose; otherwise its lock line switches off. Both fly
+        // with their HUD panel up the whole time.
         let plane_flags = CraftFlags {
             autobank: true,
             lock: within_lock_cone(&plane_loc, &rocket_loc),
+            hud: true,
         };
         let rocket_flags = CraftFlags {
             autobank: true,
             lock: within_lock_cone(&rocket_loc, &plane_loc),
+            hud: true,
         };
         let mut updated = sky
             .update(plane_loc, plane_flags, rocket_loc, rocket_flags)

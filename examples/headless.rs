@@ -36,6 +36,7 @@ fn main() -> Result<(), String> {
         color: "red".to_string(),
         flags: CraftFlags {
             lock: true,
+            hud: true,
             ..Default::default()
         },
     };
@@ -60,6 +61,7 @@ fn main() -> Result<(), String> {
         color: "blue".to_string(),
         flags: CraftFlags {
             lock: true,
+            hud: true,
             ..Default::default()
         },
     };
