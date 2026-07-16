@@ -276,7 +276,13 @@ fn foil(m: &mut MeshData, stations: &[Station]) {
         // only 0.0105 * thickness * chord wide -- see `naca_half_thickness`.
         let tail = CHORD_SAMPLES - 1;
         let chord_dir = (stations[i].te - stations[i].le).normalize();
-        m.quad(lo_up[tail], lo_dn[tail], hi_dn[tail], hi_up[tail], chord_dir);
+        m.quad(
+            lo_up[tail],
+            lo_dn[tail],
+            hi_dn[tail],
+            hi_up[tail],
+            chord_dir,
+        );
     }
 
     // End caps. Roots are not reliably buried in a body -- the rocket's fin root

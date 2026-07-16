@@ -739,7 +739,10 @@ mod tests {
         assert!(!snap.craft[1].hud);
 
         shared.scene.lock().unwrap().craft[0].update_location(Location::default(), NO_FLAGS);
-        assert!(!shared.snapshot().craft[0].hud, "cleared flag must propagate");
+        assert!(
+            !shared.snapshot().craft[0].hud,
+            "cleared flag must propagate"
+        );
 
         shared.scene.lock().unwrap().craft[1].update_location(Location::default(), hud);
         assert!(shared.snapshot().craft[1].hud, "set flag must propagate");
