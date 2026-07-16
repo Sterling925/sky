@@ -279,10 +279,11 @@ fn foil(m: &mut MeshData, stations: &[Station]) {
         m.quad(lo_up[tail], lo_dn[tail], hi_dn[tail], hi_up[tail], chord_dir);
     }
 
-    // End caps. Roots are not reliably buried in a body -- the plane's wing
-    // root stands clear of its tapering fuselage, and the rocket's fin root
-    // runs outside the hex body's inradius -- and an uncapped foil is a hole
-    // you see straight through, so cap both ends.
+    // End caps. Roots are not reliably buried in a body -- the rocket's fin root
+    // runs outside the hex body's inradius -- and an uncapped foil is a hole you
+    // see straight through, so cap both ends. A foil lofted right through a body
+    // (the plane's wings) caps only its two tips, which is the other way to keep
+    // a root from being seen.
     for (at, neighbour) in [(0, 1), (stations.len() - 1, stations.len() - 2)] {
         let (upper, lower) = &sections[at];
         let chord_dir = (stations[at].te - stations[at].le).normalize();
@@ -347,18 +348,100 @@ fn beam(m: &mut MeshData, start: Vec3, end: Vec3, half_width: f32, half_height: 
     m.quad(e[0], e[3], e[2], e[1], axis); // end cap
 }
 
-/// An elongated tetrahedron: nose on `+y`, triangular base at `-y` with the
-/// apex of the base pointing up.
+/// An elongated tetrahedron: nose at `nose_y`, triangular base at `base_y` with
+/// the apex of the base pointing up. `base_y` is the station itself, so it is
+/// behind the nose and therefore negative.
 fn elongated_tetra(m: &mut MeshData, nose_y: f32, base_y: f32, half_width: f32, height: f32) {
+    debug_assert!(base_y < nose_y, "elongated_tetra: base ahead of the nose");
     let nose = Vec3::new(0.0, nose_y, 0.0);
-    let left = Vec3::new(-half_width, -base_y, 0.0);
-    let right = Vec3::new(half_width, -base_y, 0.0);
-    let top = Vec3::new(0.0, -base_y, height);
+    let left = Vec3::new(-half_width, base_y, 0.0);
+    let right = Vec3::new(half_width, base_y, 0.0);
+    let top = Vec3::new(0.0, base_y, height);
     m.tri(nose, right, left, -Vec3::Z); // belly
     m.tri(nose, left, top, -Vec3::X); // left side
     m.tri(nose, top, right, Vec3::X); // right side
     m.tri(left, right, top, -Vec3::Y); // base cap
 }
+
+/// Nose of the plane's fuselage, and the tail station its base sits on.
+const PLANE_NOSE_Y: f32 = 2.0;
+const PLANE_TAIL_Y: f32 = -2.0;
+/// Half-width of the fuselage's belly at the base, and the height of its ridge
+/// there. Both taper linearly to zero at the nose.
+const PLANE_HALF_WIDTH: f32 = 0.3;
+const PLANE_RIDGE_Z: f32 = 0.4;
+
+/// Chord plane of the main wings: the height every wing station sits at.
+const PLANE_WING_Z: f32 = 0.08;
+
+/// The greatest `|x|` the plane's fuselage skin reaches at station `y` and
+/// height `z` -- zero where the body does not reach that point at all, which
+/// includes everything ahead of the nose, behind the base, and above the ridge.
+///
+/// The body is a tetrahedron tapering to a point at the nose, so this shrinks
+/// both forwards and upwards, and a root buried at some `(y, z)` must sit
+/// strictly inside it. Nothing enforced that before, and the wings drifted
+/// outside the skin over their whole root chord; [`balloon_radius`] plays the
+/// same part for the balloon's fins. See [`plane`] and the tests.
+fn plane_body_half_width(y: f32, z: f32) -> f32 {
+    if !(PLANE_TAIL_Y..=PLANE_NOSE_Y).contains(&y) || z < 0.0 {
+        return 0.0;
+    }
+    // Taper from a point at the nose to the full section at the base.
+    let t = (PLANE_NOSE_Y - y) / (PLANE_NOSE_Y - PLANE_TAIL_Y);
+    // The side face runs from the belly corner up to the ridge apex, so the
+    // section narrows with height at a fixed half_width/ridge slope.
+    (PLANE_HALF_WIDTH * t - z * PLANE_HALF_WIDTH / PLANE_RIDGE_Z).max(0.0)
+}
+
+/// Least clearance a buried root keeps from any face of the fuselage, meters.
+/// The wing's center section sets it: 0.0097 out to the sides at ~15% chord,
+/// where its section is fattest and the sides have closed in overhead.
+const PLANE_ROOT_MARGIN: f32 = 0.008;
+
+/// The first point of `s`'s section outline that is not buried inside the
+/// fuselage by [`PLANE_ROOT_MARGIN`], or `None` when the whole section is. `up`
+/// is the direction the section thickens in.
+///
+/// A root that yields a point here stands outside the skin, and the eye reads
+/// that as a gap where the surface meets the body -- which is what the wings
+/// used to do over their whole root chord.
+fn plane_root_proud_of_skin(s: &Station, up: Vec3) -> Option<Vec3> {
+    let chord = s.te - s.le;
+    let len = chord.length();
+    let dir = chord / len;
+    (0..CHORD_SAMPLES)
+        .flat_map(|k| {
+            let x = chord_fraction(k);
+            let mid = s.le + dir * (x * len);
+            let half = up * (naca_half_thickness(x, s.thickness) * len);
+            [mid + half, mid - half]
+        })
+        .find(|p| {
+            // The belly is the flat z = 0 face, which the half-width query
+            // cannot speak for: it takes z as given and answers only for the
+            // two sloping sides.
+            p.z <= PLANE_ROOT_MARGIN
+                || p.x.abs() + PLANE_ROOT_MARGIN >= plane_body_half_width(p.y, p.z)
+        })
+}
+
+/// Center station of the main wings, on the fuselage centerline. Its chord
+/// extends the wings' straight leading- and trailing-edge sweep lines inboard
+/// from where the roots used to stand, so the planform outboard of the body is
+/// the one this shape has always had.
+const PLANE_WING_CENTER: Station = Station {
+    le: Vec3::new(0.0, 0.725, PLANE_WING_Z),
+    te: Vec3::new(0.0, -0.445, PLANE_WING_Z),
+    thickness: 0.10,
+};
+
+/// Root station of the vertical fin, buried under the ridge.
+const PLANE_FIN_ROOT: Station = Station {
+    le: Vec3::new(0.0, -1.4, 0.27),
+    te: Vec3::new(0.0, -2.0, 0.26),
+    thickness: 0.12,
+};
 
 /// A slim fuselage with swept main wings and a tail.
 ///
@@ -366,31 +449,64 @@ fn elongated_tetra(m: &mut MeshData, nose_y: f32, base_y: f32, half_width: f32, 
 /// carries no section, so every tip here now has a short chord straddling where
 /// that apex used to be -- half ahead of it, half behind -- which keeps the
 /// planform and, more importantly, the span the eye reads it by.
+///
+/// Every root is buried inside the fuselage, so each surface emerges from the
+/// skin rather than floating beside it. `t1` holds the two that had to move for
+/// that to be true to [`plane_body_half_width`].
 fn plane() -> MeshData {
     let mut m = MeshData::default();
-    elongated_tetra(&mut m, 2.0, 2.0, 0.3, 0.4);
+    elongated_tetra(
+        &mut m,
+        PLANE_NOSE_Y,
+        PLANE_TAIL_Y,
+        PLANE_HALF_WIDTH,
+        PLANE_RIDGE_Z,
+    );
+    // Both roots below are hand-placed against a body that tapers to a point,
+    // which is easy to get wrong and impossible to see in a mesh that is closed
+    // and correctly wound either way. `t1` says the same thing with better
+    // diagnostics; this catches a bad edit from any caller that renders.
+    debug_assert!(
+        plane_root_proud_of_skin(&PLANE_WING_CENTER, Vec3::Z).is_none(),
+        "plane: wing center section is not buried in the fuselage"
+    );
+    debug_assert!(
+        plane_root_proud_of_skin(&PLANE_FIN_ROOT, Vec3::X).is_none(),
+        "plane: fin root is not buried in the fuselage"
+    );
 
-    // Swept main wings, just above the belly. A 10% section rather than the
-    // tails' 12%: on the 1.1 m root chord that keeps the lower surface at
-    // z = 0.025, clear of the belly at z = 0.
-    let z = 0.08;
+    // Swept main wings: one surface running tip to tip through the centerline,
+    // rather than a pair rooted against the body. The fuselage tapers to a point
+    // at the nose, so by the wings' leading edge it is far too slim to meet a
+    // root standing off the centerline -- the roots used to hang 0.105 clear of
+    // the skin there, and read as a gap. Threaded through the middle instead,
+    // the wing has no root to see: it is one solid the body swallows whole at
+    // x = 0 and it emerges through the skin either side.
+    //
+    // A 10% section rather than the tails' 12%: on the 1.17 m center chord that
+    // keeps the lower surface at z = 0.0215, clear of the belly at z = 0, while
+    // the upper stays 0.0129 under the ridge.
+    let z = PLANE_WING_Z;
+    foil(
+        &mut m,
+        &[
+            Station {
+                le: Vec3::new(-1.9, -0.86, z),
+                te: Vec3::new(-1.9, -1.14, z),
+                thickness: 0.10,
+            },
+            PLANE_WING_CENTER,
+            Station {
+                le: Vec3::new(1.9, -0.86, z),
+                te: Vec3::new(1.9, -1.14, z),
+                thickness: 0.10,
+            },
+        ],
+    );
+
     for side in [1.0f32, -1.0] {
-        foil(
-            &mut m,
-            &[
-                Station {
-                    le: Vec3::new(side * 0.15, 0.6, z),
-                    te: Vec3::new(side * 0.15, -0.5, z),
-                    thickness: 0.10,
-                },
-                Station {
-                    le: Vec3::new(side * 1.9, -0.86, z),
-                    te: Vec3::new(side * 1.9, -1.14, z),
-                    thickness: 0.10,
-                },
-            ],
-        );
-        // Horizontal tail.
+        // Horizontal tail. Its root is far enough aft that the body has widened
+        // to swallow it where it stands, so it needs no such treatment.
         foil(
             &mut m,
             &[
@@ -408,14 +524,13 @@ fn plane() -> MeshData {
         );
     }
     // Vertical tail fin, spanning up the x = 0 plane, so it thickens across x.
+    // The ridge it roots on is a narrow crest, and the section is at its fattest
+    // around 15% chord, so the root sits well down inside the body: level with
+    // the crest it would stand 0.018 proud of the skin at its widest.
     foil(
         &mut m,
         &[
-            Station {
-                le: Vec3::new(0.0, -1.4, 0.35),
-                te: Vec3::new(0.0, -2.0, 0.3),
-                thickness: 0.12,
-            },
+            PLANE_FIN_ROOT,
             Station {
                 le: Vec3::new(0.0, -1.95, 1.0),
                 te: Vec3::new(0.0, -2.15, 1.0),
@@ -721,6 +836,37 @@ mod tests {
             "half-thickness {peak}, want {}",
             0.5 * thickness
         );
+    }
+
+    /// The plane's wing and fin roots must sit inside its fuselage, so that each
+    /// surface emerges from the skin instead of floating beside it. Walks both
+    /// section outlines and demands real clearance, not a bare inequality, so a
+    /// future tweak fails here before it grazes the skin and reopens the gap.
+    ///
+    /// This is the one thing `craft_meshes_are_closed` cannot see: it checks each
+    /// part alone, and a wing floating clear of the body is still a perfectly
+    /// closed solid. The wings did float, over their whole root chord.
+    #[test]
+    fn t1() {
+        // Each root's section thickens normal to its own plane: the fin spans up
+        // the x = 0 plane and so thickens across x, the wings lie flat and
+        // thicken across z.
+        let roots = [
+            ("wing center", PLANE_WING_CENTER, Vec3::Z),
+            ("fin root", PLANE_FIN_ROOT, Vec3::X),
+        ];
+        for (name, s, up) in roots {
+            if let Some(p) = plane_root_proud_of_skin(&s, up) {
+                panic!(
+                    "{name}: point {p:?} stands {:.4} off the centerline and \
+                     {:.4} above the belly, but the body reaches only {:.4} \
+                     wide there",
+                    p.x.abs(),
+                    p.z,
+                    plane_body_half_width(p.y, p.z)
+                );
+            }
+        }
     }
 
     #[test]
