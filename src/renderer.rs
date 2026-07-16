@@ -7,9 +7,10 @@
 use glam::{Mat4, Quat, Vec3};
 
 use crate::camera;
+use crate::hud::{self, HudCorner, HudVertex, Telemetry};
 use crate::mesh::{self, MeshData, Vertex};
-use crate::shared::{LineInstance, MarkerInstance, SceneSnapshot};
-use crate::types::CraftStyle;
+use crate::shared::{CraftSnapshot, LineInstance, MarkerInstance, SceneSnapshot};
+use crate::types::{CraftStyle, Location};
 
 /// Ground plane half-extent, meters.
 const GROUND_HALF_SIZE: f32 = 4000.0;
@@ -29,6 +30,8 @@ const OBJECT_COUNT: u64 = 3;
 const LINE_OPACITY: f32 = 0.5;
 /// Most connector beams drawn at once: one per craft (both may set `lock`).
 const MAX_LINES: usize = 2;
+/// Meters/second to kilometers/hour, for the HUD's speed tape.
+const MPS_TO_KPH: f64 = 3.6;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -102,6 +105,16 @@ pub(crate) struct Renderer {
     /// Per-instance beam data, rebuilt every frame (capacity [`MAX_LINES`]).
     line_instances: wgpu::Buffer,
     line_count: u32,
+    /// Translucent always-on-top pipeline for the screen-space HUD.
+    hud_pipeline: wgpu::RenderPipeline,
+    /// Per-vertex HUD data; `None` until the first frame that draws a HUD, then
+    /// grown by doubling.
+    hud_vertices: Option<wgpu::Buffer>,
+    /// Capacity of `hud_vertices`, in vertices.
+    hud_capacity: usize,
+    hud_count: u32,
+    /// Scratch the HUD is rebuilt into each frame, reused to avoid allocating.
+    hud_scratch: Vec<HudVertex>,
     sample_count: u32,
     /// Lazily (re)created whenever the target size changes.
     depth: Option<((u32, u32), wgpu::TextureView)>,
@@ -392,6 +405,60 @@ impl Renderer {
             cache: None,
         });
 
+        // The HUD: screen-space stroke quads composited over the finished
+        // scene. Translucent and always-on-top like the lock beams. It reads no
+        // uniforms at all - its vertices arrive already in NDC, because the HUD
+        // is laid out in pixels on the CPU where the window size is known - but
+        // it reuses the globals-only layout rather than declaring an empty one,
+        // matching the marker and line pipelines. An unused binding is fine:
+        // wgpu requires the shader's bindings to be a subset of the layout, not
+        // the reverse (`fs_line` already ignores globals today).
+        let hud_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky-hud-pipeline"),
+            layout: Some(&sky_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_hud"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<HudVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_hud"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                // Culling must stay off: converting pixels to NDC flips y,
+                // which reverses the winding of every quad the HUD emits.
+                // Back-face culling would discard the entire HUD.
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: sample_count,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+
         let meshes = [
             GpuMesh::new(device, &mesh::ground(GROUND_HALF_SIZE), "sky-ground"),
             GpuMesh::new(device, &mesh::craft(styles[0]), "sky-craft-a"),
@@ -426,6 +493,11 @@ impl Renderer {
             line_mesh,
             line_instances,
             line_count: 0,
+            hud_pipeline,
+            hud_vertices: None,
+            hud_capacity: 0,
+            hud_count: 0,
+            hud_scratch: Vec::new(),
             sample_count,
             depth: None,
             msaa: None,
@@ -434,11 +506,16 @@ impl Renderer {
     }
 
     /// Renders one frame of the scene into `target`.
+    ///
+    /// `hud` selects the corner each craft's HUD panel is anchored to, indexed
+    /// to match `snap.craft`. Whether a craft gets a panel at all is the craft's
+    /// own `hud` flag, carried on the snapshot.
     pub fn render_frame(
         &mut self,
         target: &wgpu::TextureView,
         size: (u32, u32),
         snap: &SceneSnapshot,
+        hud: [HudCorner; 2],
     ) {
         if size.0 == 0 || size.1 == 0 {
             return;
@@ -483,6 +560,19 @@ impl Renderer {
         // Lock beams depend on the craft's live positions, so they are rebuilt
         // every frame (there are at most MAX_LINES of them).
         self.upload_lines(&line_instances(snap));
+
+        // The HUD panels are likewise rebuilt every frame. Each reports its own
+        // craft in that craft's own color, which ties a readout to the craft it
+        // describes, and ranges against the other one - a panel's range is its
+        // own craft's lock, so the two disagree when only one is locked on. They
+        // share one buffer and one draw: nothing separates them but their
+        // vertices.
+        hud::build_into(
+            &mut self.hud_scratch,
+            size,
+            hud_panels(snap, hud).into_iter().flatten(),
+        );
+        self.upload_hud();
 
         let mut encoder = self
             .device
@@ -553,8 +643,41 @@ impl Renderer {
                 pass.set_index_buffer(self.line_mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
                 pass.draw_indexed(0..self.line_mesh.index_count, 0, 0..self.line_count);
             }
+
+            // The HUD last of all: screen space, translucent and always-on-top,
+            // so it reads over everything else in the frame.
+            if self.hud_count > 0 {
+                let vertices = self.hud_vertices.as_ref().expect("uploaded above");
+                pass.set_pipeline(&self.hud_pipeline);
+                pass.set_vertex_buffer(0, vertices.slice(..));
+                pass.draw(0..self.hud_count, 0..1);
+            }
         }
         self.queue.submit([encoder.finish()]);
+    }
+
+    /// Uploads this frame's HUD vertices, growing the buffer by doubling when
+    /// they no longer fit.
+    ///
+    /// The number of visible tape ticks scales with the window height, so
+    /// unlike the lock beams the HUD has no fixed upper bound to size against.
+    fn upload_hud(&mut self) {
+        let count = self.hud_scratch.len();
+        if count > self.hud_capacity {
+            self.hud_capacity = count.next_power_of_two().max(1024);
+            self.hud_vertices = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sky-hud-vertices"),
+                size: (self.hud_capacity * size_of::<HudVertex>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        if count > 0 {
+            let buf = self.hud_vertices.as_ref().expect("allocated above");
+            self.queue
+                .write_buffer(buf, 0, bytemuck::cast_slice(&self.hud_scratch));
+        }
+        self.hud_count = count as u32;
     }
 
     /// Uploads the marker instances, growing the buffer by doubling when the
@@ -628,7 +751,58 @@ impl Renderer {
     }
 }
 
-fn craft_uniform(craft: &crate::shared::CraftSnapshot) -> ModelUniform {
+/// This frame's HUD panels, one per craft that asked for one with its `hud`
+/// flag; `corners` says only where each panel is anchored.
+///
+/// Each panel is its own craft's instrument: it reports that craft, in that
+/// craft's color, ranged against the other one. The index is threaded through
+/// rather than a craft being picked once because that symmetry is the whole
+/// difference between the two panels.
+fn hud_panels(snap: &SceneSnapshot, corners: [HudCorner; 2]) -> [Option<hud::Panel>; 2] {
+    std::array::from_fn(|i| {
+        snap.craft[i].hud.then(|| hud::Panel {
+            corner: corners[i],
+            telemetry: telemetry(&snap.craft[i], &snap.craft[1 - i]),
+            color: snap.craft[i].color,
+        })
+    })
+}
+
+/// The telemetry one HUD panel reports for `craft`, ranged against `target`.
+///
+/// The snapshot's roll is already autobank-resolved, so the HUD always agrees
+/// with the bank the craft is visibly drawn at rather than with the roll the
+/// caller supplied and autobank discarded.
+///
+/// The range is reported only while `craft` holds a lock: the lock is what
+/// nominates `target` as a target, and there is nothing to range to without
+/// one. Note this is `craft`'s own lock, not `target`'s - the connector beams
+/// are symmetric (see [`line_instances`]), but the readout is not: with one
+/// craft locked on, the two panels disagree about the distance between them.
+fn telemetry(craft: &CraftSnapshot, target: &CraftSnapshot) -> Telemetry {
+    Telemetry {
+        altitude_m: craft.loc.z,
+        pitch_deg: craft.loc.p,
+        roll_deg: craft.loc.r,
+        azimuth_deg: craft.loc.a,
+        speed_kph: craft.speed_mps * MPS_TO_KPH,
+        range_m: craft.lock.then(|| range(&craft.loc, &target.loc)),
+    }
+}
+
+/// Straight-line distance between two locations, meters.
+///
+/// The squares overflow to infinity for coordinates past ~1e154 - long before
+/// the distance itself would - so an absurd separation yields a non-finite
+/// range that the HUD blanks to `---` rather than reporting a wrong number.
+/// Positions are only meaningful within tens of kilometres of the origin
+/// anyway; they render at f32 precision.
+fn range(from: &Location, to: &Location) -> f64 {
+    let (dx, dy, dz) = (to.x - from.x, to.y - from.y, to.z - from.z);
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+fn craft_uniform(craft: &CraftSnapshot) -> ModelUniform {
     ModelUniform {
         model: camera::model_matrix(&craft.loc, craft.scale).to_cols_array_2d(),
         color: [craft.color[0], craft.color[1], craft.color[2], 1.0],
@@ -681,13 +855,20 @@ fn beam(from: Vec3, to: Vec3, color: [f32; 3]) -> Option<LineInstance> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::{CraftSnapshot, SceneSnapshot};
+    use crate::shared::SceneSnapshot;
     use crate::types::Location;
     use std::sync::Arc;
 
     const RED: [f32; 3] = [1.0, 0.0, 0.0];
     const BLUE: [f32; 3] = [0.0, 0.0, 1.0];
 
+    /// Two distinguishable corners. Placement is not what these tests are about,
+    /// so they hold it fixed and vary only the craft.
+    const CORNERS: [HudCorner; 2] = [HudCorner::TopLeft, HudCorner::TopRight];
+
+    /// A craft that has asked for a HUD panel: the panel tests below are about
+    /// what a panel says, so the interesting case is the craft that gets one.
+    /// A test wanting the other case clears `hud` on the snapshot it builds.
     fn craft_at(x: f64, color: [f32; 3], lock: bool) -> CraftSnapshot {
         CraftSnapshot {
             loc: Location {
@@ -695,11 +876,13 @@ mod tests {
                 z: 10.0,
                 ..Location::default()
             },
-            style: CraftStyle::Dart,
+            style: CraftStyle::Plane,
             color,
             scale: 1.0,
             glow: 0.0,
             lock,
+            hud: true,
+            speed_mps: 0.0,
         }
     }
 
@@ -771,5 +954,174 @@ mod tests {
     fn t4() {
         let s = snap(craft_at(0.0, RED, true), craft_at(0.0, BLUE, false));
         assert!(line_instances(&s).is_empty());
+    }
+
+    // t5: The HUD's telemetry is read straight off the snapshot, with speed
+    // converted from the meters/second the craft state derives to the
+    // kilometers/hour the tape is labelled in.
+    #[test]
+    fn t5() {
+        let mut craft = craft_at(0.0, BLUE, false);
+        craft.loc = Location {
+            x: 1.0,
+            y: 2.0,
+            z: 2480.0,
+            p: 12.4,
+            a: 350.0,
+            r: -22.0,
+        };
+        craft.speed_mps = 170.0;
+
+        let t = telemetry(&craft, &craft_at(500.0, RED, false));
+        assert_eq!(t.altitude_m, 2480.0);
+        assert_eq!(t.pitch_deg, 12.4);
+        assert_eq!(t.roll_deg, -22.0);
+        assert_eq!(t.azimuth_deg, 350.0);
+        // 170 m/s is 612 kph.
+        assert!((t.speed_kph - 612.0).abs() < 1e-9, "speed {}", t.speed_kph);
+        // Unlocked, so there is no target to range to however far off it sits.
+        assert_eq!(t.range_m, None);
+    }
+
+    // t6: The roll the HUD reports is the roll that is drawn. `CraftState`
+    // resolves autobank before it builds the snapshot, so a craft banking into a
+    // turn reads its inferred bank here rather than the zero roll the caller
+    // supplied - the readout can never contradict the picture.
+    #[test]
+    fn t6() {
+        use crate::shared::Shared;
+        use crate::types::{Craft, CraftFlags, CraftMetrics};
+
+        let autobank = CraftFlags {
+            autobank: true,
+            ..Default::default()
+        };
+        let craft = Craft {
+            location: Location::default(),
+            metrics: CraftMetrics {
+                mass: 1000.0,
+                max_thrust: 13_000.0,
+                drag_coefficient: 0.3,
+                cruz_speed: 60.0,
+                rate_of_turn: 20.0,
+            },
+            name: "test".into(),
+            style: CraftStyle::Plane,
+            color: "blue".into(),
+            flags: autobank,
+        };
+        let shared = Shared::new(&craft, &craft);
+        {
+            // Craft B turns steadily right, with the caller's roll left at zero.
+            let mut scene = shared.scene.lock().unwrap();
+            let t0 = std::time::Instant::now();
+            for i in 0..=10u32 {
+                scene.craft[1].update_location_at(
+                    Location {
+                        a: 2.0 * i as f64,
+                        r: 0.0,
+                        ..Location::default()
+                    },
+                    autobank,
+                    t0 + std::time::Duration::from_millis(100) * i,
+                );
+            }
+        }
+        let s = shared.snapshot();
+        let t = telemetry(&s.craft[1], &s.craft[0]);
+        assert!(
+            t.roll_deg > 1.0,
+            "a right turn must read as a right bank, got {}",
+            t.roll_deg
+        );
+    }
+
+    // t7: The range is the straight-line distance from the reported craft to the
+    // other one - all three axes, not the horizontal separation - and it reads
+    // only while the reported craft holds the lock. The beams are symmetric
+    // (either craft locking draws one), but the readout is B's own instrument:
+    // A locking B must not put a number on B's panel.
+    #[test]
+    fn t7() {
+        let a = craft_at(0.0, RED, false);
+        let mut b = craft_at(0.0, BLUE, true);
+        b.loc = Location {
+            x: a.loc.x + 3.0,
+            y: a.loc.y + 4.0,
+            z: a.loc.z + 12.0,
+            ..Location::default()
+        };
+        // (3, 4, 12) is exactly 13 away: every axis counts, and 169 is
+        // representable, so the root is exact rather than merely close.
+        assert_eq!(telemetry(&b, &a).range_m, Some(13.0));
+
+        // A locks B, B locks nothing: B's panel has no range, though A's beam
+        // still draws between them.
+        let mut a_locks = a;
+        a_locks.lock = true;
+        b.lock = false;
+        assert_eq!(telemetry(&b, &a_locks).range_m, None);
+        assert_eq!(
+            line_instances(&snap(a_locks, b)).len(),
+            1,
+            "A's beam still draws"
+        );
+    }
+
+    // t8: Each craft's panel is that craft's own instrument - anchored where
+    // that craft's corner says, inked in that craft's color, and ranged against
+    // the *other* craft. An index slipped here would swap what the two panels
+    // say while leaving them in the right corners, which nothing downstream
+    // could notice.
+    #[test]
+    fn t8() {
+        let a = craft_at(-10.0, RED, true);
+        let b = craft_at(10.0, BLUE, false);
+        let panels = hud_panels(&snap(a, b), CORNERS);
+
+        let pa = panels[0].expect("craft A asked for a panel");
+        assert_eq!(pa.corner, HudCorner::TopLeft);
+        assert_eq!(pa.color, RED);
+        // A holds the lock, so A's panel ranges to B: they are 20 m apart.
+        assert_eq!(pa.telemetry.range_m, Some(20.0));
+
+        let pb = panels[1].expect("craft B asked for a panel");
+        assert_eq!(pb.corner, HudCorner::TopRight);
+        assert_eq!(pb.color, BLUE);
+        // B holds no lock and so has no target: the same pair of craft, the
+        // same 20 m, and the two panels still disagree.
+        assert_eq!(pb.telemetry.range_m, None);
+    }
+
+    // t9: The `hud` flag is per craft: clearing it drops that craft's panel and
+    // leaves the other craft's alone, still in its own corner. The corners are
+    // held fixed across all three cases, so the only thing that can move a panel
+    // here is the flag.
+    #[test]
+    fn t9() {
+        let mut a = craft_at(-10.0, RED, true);
+        let mut b = craft_at(10.0, BLUE, false);
+
+        a.hud = false;
+        let only_b = hud_panels(&snap(a, b), CORNERS);
+        assert!(only_b[0].is_none(), "craft A cleared its flag");
+        let pb = only_b[1].expect("craft B kept its panel");
+        assert_eq!(pb.color, BLUE);
+        assert_eq!(pb.corner, HudCorner::TopRight);
+
+        // The mirror image: the surviving panel is A's, and it did not slide
+        // into B's corner to fill the gap.
+        a.hud = true;
+        b.hud = false;
+        let only_a = hud_panels(&snap(a, b), CORNERS);
+        let pa = only_a[0].expect("craft A kept its panel");
+        assert_eq!(pa.color, RED);
+        assert_eq!(pa.corner, HudCorner::TopLeft);
+        assert!(only_a[1].is_none(), "craft B cleared its flag");
+
+        // Neither craft asking is the default for a fresh `CraftFlags`, and it
+        // must reach the renderer as no panels at all rather than as empty ones.
+        a.hud = false;
+        assert!(hud_panels(&snap(a, b), CORNERS).iter().all(Option::is_none));
     }
 }

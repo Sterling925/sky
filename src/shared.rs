@@ -16,6 +16,17 @@ use crate::types::{Craft, CraftFlags, CraftMetrics, CraftStyle, Location, parse_
 
 /// Autobank's smoothing time constant for the observed azimuth rate.
 const AZ_RATE_TAU_S: f64 = 0.4;
+/// Smoothing time constant for the observed speed.
+const SPEED_TAU_S: f64 = 0.4;
+/// Shortest interval the speed estimate measures over, seconds; below this,
+/// timer jitter dominates the measurement. See [`CraftState::update_speed`].
+const MIN_SPEED_DT: f64 = 0.05;
+/// How long the speed estimate waits for the craft to move before accepting
+/// that it has genuinely stopped, seconds. See [`CraftState::update_speed`].
+const SPEED_STALL_DT: f64 = 0.5;
+/// A measured speed above this multiple of the craft's cruise speed is taken to
+/// be a teleport rather than flight, and is capped.
+const TELEPORT_FACTOR: f64 = 3.0;
 /// Cosmetic bank angle limit, degrees.
 const MAX_BANK_DEG: f64 = 60.0;
 const GRAVITY: f64 = 9.81;
@@ -145,6 +156,11 @@ pub(crate) struct CraftState {
     flags: CraftFlags,
     az_rate_ema_deg_s: f64,
     last_update: Option<Instant>,
+    /// Smoothed speed, meters/second, differentiated from the locations the
+    /// caller supplies. See [`CraftState::update_speed`].
+    speed_ema_mps: f64,
+    /// The position and time the current speed sample is measured from.
+    speed_ref: Option<(Location, Instant)>,
     metrics: CraftMetrics,
     style: CraftStyle,
     color: [f32; 3],
@@ -159,6 +175,8 @@ impl CraftState {
             flags: craft.flags,
             az_rate_ema_deg_s: 0.0,
             last_update: None,
+            speed_ema_mps: 0.0,
+            speed_ref: None,
             metrics: craft.metrics,
             style: craft.style,
             color: parse_color(&craft.color),
@@ -171,7 +189,7 @@ impl CraftState {
         self.update_location_at(loc, flags, Instant::now());
     }
 
-    fn update_location_at(&mut self, loc: Location, flags: CraftFlags, now: Instant) {
+    pub(crate) fn update_location_at(&mut self, loc: Location, flags: CraftFlags, now: Instant) {
         if let Some(last) = self.last_update {
             let dt = now.duration_since(last).as_secs_f64();
             if dt > 0.0 {
@@ -179,12 +197,61 @@ impl CraftState {
                 let max = self.metrics.rate_of_turn.abs();
                 let rate = raw_rate.clamp(-max, max);
                 let alpha = (dt / AZ_RATE_TAU_S).clamp(0.0, 1.0);
-                self.az_rate_ema_deg_s += (rate - self.az_rate_ema_deg_s) * alpha;
+                // `Sky::update` does not reject non-finite locations, and one
+                // folded into the average would poison it permanently.
+                if rate.is_finite() {
+                    self.az_rate_ema_deg_s += (rate - self.az_rate_ema_deg_s) * alpha;
+                }
             }
         }
+        self.update_speed(&loc, now);
         self.loc = loc;
         self.flags = flags;
         self.last_update = Some(now);
+    }
+
+    /// Updates the speed estimate from how far the craft has moved since the
+    /// reference sample, in 3D (so a climb counts).
+    ///
+    /// The estimate is deliberately decoupled from how often the caller calls
+    /// [`Sky::update`](crate::Sky::update), which need not match how often it
+    /// steps its simulation. A caller polling faster than it steps repeats the
+    /// same location, and taking those repeats at face value would feed a
+    /// stream of zero-length deltas into the average and drag it well below the
+    /// true speed. So a repeated location is ignored rather than measured -
+    /// until [`SPEED_STALL_DT`] passes, at which point the craft really has
+    /// stopped and the estimate is allowed to fall to zero.
+    fn update_speed(&mut self, loc: &Location, now: Instant) {
+        let Some((ref_loc, ref_at)) = self.speed_ref else {
+            self.speed_ref = Some((*loc, now));
+            return;
+        };
+        let dt = now.duration_since(ref_at).as_secs_f64();
+        if dt < MIN_SPEED_DT {
+            return;
+        }
+        let (dx, dy, dz) = (loc.x - ref_loc.x, loc.y - ref_loc.y, loc.z - ref_loc.z);
+        let moved = dx != 0.0 || dy != 0.0 || dz != 0.0;
+        if !moved && dt < SPEED_STALL_DT {
+            return;
+        }
+        let raw = (dx * dx + dy * dy + dz * dz).sqrt() / dt;
+        // Check finiteness before capping: `f64::min` returns the *other*
+        // operand when one is NaN, which would silently turn a NaN sample into
+        // the cap instead of discarding it.
+        if raw.is_finite() {
+            // cruz_speed is a cruise figure rather than a maximum, and is never
+            // validated, so only cap when it is a usable reference. Clamping to
+            // cruz_speed itself would pin a craft that is simply flying fast.
+            let raw = if self.metrics.cruz_speed > 0.0 {
+                raw.min(TELEPORT_FACTOR * self.metrics.cruz_speed)
+            } else {
+                raw
+            };
+            let alpha = (dt / SPEED_TAU_S).clamp(0.0, 1.0);
+            self.speed_ema_mps += (raw - self.speed_ema_mps) * alpha;
+        }
+        self.speed_ref = Some((*loc, now));
     }
 
     /// The roll angle to render: the caller's roll, unless the craft has the
@@ -212,6 +279,8 @@ impl CraftState {
             scale: self.scale,
             glow: self.glow,
             lock: self.flags.lock,
+            hud: self.flags.hud,
+            speed_mps: self.speed_ema_mps,
         }
     }
 }
@@ -226,6 +295,11 @@ pub(crate) struct CraftSnapshot {
     pub glow: f32,
     /// Whether this craft has the `lock` flag set (draws a connector line).
     pub lock: bool,
+    /// Whether this craft has the `hud` flag set (draws its HUD panel).
+    pub hud: bool,
+    /// Smoothed speed, meters/second, derived from successive locations. With
+    /// no wind model this is both ground speed and airspeed.
+    pub speed_mps: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -263,10 +337,12 @@ mod tests {
     const AUTOBANK: CraftFlags = CraftFlags {
         autobank: true,
         lock: false,
+        hud: false,
     };
     const NO_FLAGS: CraftFlags = CraftFlags {
         autobank: false,
         lock: false,
+        hud: false,
     };
 
     fn test_craft(flags: CraftFlags) -> Craft {
@@ -367,6 +443,223 @@ mod tests {
         assert_eq!(c.display_roll(), 30.0, "flag cleared: caller roll wins");
     }
 
+    /// Drives a craft along +x at a constant speed for `steps` updates of `dt`,
+    /// returning the state so its speed estimate can be read.
+    fn fly_east(mps: f64, dt: Duration, steps: u32) -> CraftState {
+        let mut c = CraftState::new(&test_craft(NO_FLAGS));
+        let t0 = Instant::now();
+        for i in 0..=steps {
+            let t = t0 + dt * i;
+            let x = mps * (dt * i).as_secs_f64();
+            c.update_location_at(
+                Location {
+                    x,
+                    ..Location::default()
+                },
+                NO_FLAGS,
+                t,
+            );
+        }
+        c
+    }
+
+    // The speed estimate converges on the craft's true speed. The EMA needs a
+    // few time constants to settle, so this flies long enough to get close.
+    #[test]
+    fn speed_converges_on_the_true_speed() {
+        // 40 m/s for 2 s at 50 Hz - well inside the 3x cruise teleport cap.
+        let c = fly_east(40.0, Duration::from_millis(20), 100);
+        assert!(
+            (c.speed_ema_mps - 40.0).abs() < 1.0,
+            "expected ~40 m/s, got {}",
+            c.speed_ema_mps
+        );
+        // A brand new craft has no history to differentiate, so it reads zero.
+        let fresh = CraftState::new(&test_craft(NO_FLAGS));
+        assert_eq!(fresh.speed_ema_mps, 0.0);
+    }
+
+    // A craft that climbs as well as flies level is measured in 3D: the speed
+    // is the magnitude of the full displacement, not just its ground track.
+    #[test]
+    fn speed_includes_the_climb_rate() {
+        let mut c = CraftState::new(&test_craft(NO_FLAGS));
+        let t0 = Instant::now();
+        // 3 m east and 4 m up every 100 ms: a 5 m displacement, so 50 m/s.
+        for i in 0..=40u32 {
+            c.update_location_at(
+                Location {
+                    x: 3.0 * i as f64,
+                    z: 4.0 * i as f64,
+                    ..Location::default()
+                },
+                NO_FLAGS,
+                t0 + Duration::from_millis(100) * i,
+            );
+        }
+        assert!(
+            (c.speed_ema_mps - 50.0).abs() < 1.0,
+            "expected ~50 m/s from a 3-4-5 climb, got {}",
+            c.speed_ema_mps
+        );
+    }
+
+    // A caller that polls update() far faster than it steps its simulation
+    // feeds a stream of repeated positions. Those repeats must be ignored, not
+    // measured as zero-length deltas, or they would drag the estimate far below
+    // the true speed.
+    #[test]
+    fn speed_ignores_the_caller_update_rate() {
+        let mut c = CraftState::new(&test_craft(NO_FLAGS));
+        let t0 = Instant::now();
+        // The simulation steps 20 m every 200 ms (100 m/s), but the caller
+        // pushes the current position 10 times per step, at 20 ms intervals.
+        for step in 0..=30u32 {
+            for poll in 0..10u32 {
+                let t = t0 + Duration::from_millis(200) * step + Duration::from_millis(20) * poll;
+                c.update_location_at(
+                    Location {
+                        x: 20.0 * step as f64,
+                        ..Location::default()
+                    },
+                    NO_FLAGS,
+                    t,
+                );
+            }
+        }
+        assert!(
+            (c.speed_ema_mps - 100.0).abs() < 5.0,
+            "expected ~100 m/s despite over-polling, got {}",
+            c.speed_ema_mps
+        );
+    }
+
+    // A craft that genuinely stops must fall to zero rather than holding its
+    // last speed forever - the repeated-location rule that protects against
+    // over-polling gives way after SPEED_STALL_DT.
+    #[test]
+    fn a_stopped_craft_reads_zero() {
+        let mut c = fly_east(40.0, Duration::from_millis(20), 100);
+        assert!(c.speed_ema_mps > 30.0, "should be flying first");
+
+        // Park it: the same location, pushed for several seconds.
+        let t0 = Instant::now();
+        let parked = Location {
+            x: 40.0 * 2.0,
+            ..Location::default()
+        };
+        for i in 1..=60u32 {
+            c.update_location_at(parked, NO_FLAGS, t0 + Duration::from_millis(100) * i);
+        }
+        assert!(
+            c.speed_ema_mps < 1.0,
+            "a parked craft still reads {} m/s",
+            c.speed_ema_mps
+        );
+    }
+
+    // A non-finite location must not poison the speed estimate. Sky::update
+    // does not validate finiteness, and an EMA that folds in one NaN would read
+    // NaN forever after - even once good data resumes.
+    #[test]
+    fn nan_does_not_poison_the_speed_estimate() {
+        let mut c = fly_east(40.0, Duration::from_millis(20), 100);
+        let good = c.speed_ema_mps;
+        let t0 = Instant::now();
+
+        c.update_location_at(
+            Location {
+                x: f64::NAN,
+                ..Location::default()
+            },
+            NO_FLAGS,
+            t0 + Duration::from_millis(100),
+        );
+        assert!(c.speed_ema_mps.is_finite(), "NaN reached the average");
+        assert_eq!(c.speed_ema_mps, good, "a NaN sample must be discarded");
+
+        // The same guard protects autobank's azimuth rate.
+        c.update_location_at(
+            Location {
+                a: f64::NAN,
+                ..Location::default()
+            },
+            AUTOBANK,
+            t0 + Duration::from_millis(200),
+        );
+        assert!(c.display_roll().is_finite(), "NaN reached the bank angle");
+    }
+
+    // A teleport is capped rather than read as an absurd speed, but only when
+    // cruz_speed is a usable reference: it is never validated, and clamping to
+    // a zero or absent cruise speed would pin the estimate at zero forever.
+    #[test]
+    fn teleports_are_capped_only_with_a_usable_cruise_speed() {
+        let mut c = CraftState::new(&test_craft(NO_FLAGS));
+        let t0 = Instant::now();
+        // cruz_speed is 60, so the cap is 180 m/s.
+        c.update_location_at(Location::default(), NO_FLAGS, t0);
+        c.update_location_at(
+            Location {
+                x: 1e6,
+                ..Location::default()
+            },
+            NO_FLAGS,
+            t0 + Duration::from_millis(100),
+        );
+        assert!(
+            c.speed_ema_mps <= TELEPORT_FACTOR * 60.0 + 1e-6,
+            "teleport read as {} m/s",
+            c.speed_ema_mps
+        );
+
+        // With no cruise speed to compare against, the sample passes through
+        // uncapped rather than being pinned to zero.
+        let mut craft = test_craft(NO_FLAGS);
+        craft.metrics.cruz_speed = 0.0;
+        let mut c = CraftState::new(&craft);
+        c.update_location_at(Location::default(), NO_FLAGS, t0);
+        c.update_location_at(
+            Location {
+                x: 100.0,
+                ..Location::default()
+            },
+            NO_FLAGS,
+            t0 + Duration::from_millis(100),
+        );
+        assert!(
+            c.speed_ema_mps > 0.0,
+            "a zero cruise speed pinned the estimate at {}",
+            c.speed_ema_mps
+        );
+    }
+
+    // The speed rides through into the snapshot the renderer's HUD reads, for
+    // both craft.
+    #[test]
+    fn snapshot_carries_speed() {
+        let shared = Shared::new(&test_craft(NO_FLAGS), &test_craft(NO_FLAGS));
+        assert_eq!(shared.snapshot().craft[1].speed_mps, 0.0);
+        {
+            let mut scene = shared.scene.lock().unwrap();
+            let t0 = Instant::now();
+            for i in 0..=50u32 {
+                scene.craft[1].update_location_at(
+                    Location {
+                        x: 2.0 * i as f64,
+                        ..Location::default()
+                    },
+                    NO_FLAGS,
+                    t0 + Duration::from_millis(100) * i,
+                );
+            }
+        }
+        // 2 m every 100 ms is 20 m/s.
+        let speed = shared.snapshot().craft[1].speed_mps;
+        assert!((speed - 20.0).abs() < 1.0, "expected ~20 m/s, got {speed}");
+        assert_eq!(shared.snapshot().craft[0].speed_mps, 0.0, "craft A is idle");
+    }
+
     #[test]
     fn mass_scale_and_glow_are_clamped() {
         assert_eq!(mass_scale(1000.0), 1.0);
@@ -416,8 +709,8 @@ mod tests {
     #[test]
     fn snapshot_carries_lock_flag() {
         let lock = CraftFlags {
-            autobank: false,
             lock: true,
+            ..Default::default()
         };
         let shared = Shared::new(&test_craft(lock), &test_craft(NO_FLAGS));
         let snap = shared.snapshot();
@@ -429,6 +722,30 @@ mod tests {
             !shared.snapshot().craft[0].lock,
             "cleared flag must propagate"
         );
+    }
+
+    // The `hud` flag rides through into the snapshot the same way, and is what
+    // decides whether the renderer draws that craft a panel. It is per craft, so
+    // one craft carrying it must not hand the other one a panel.
+    #[test]
+    fn snapshot_carries_hud_flag() {
+        let hud = CraftFlags {
+            hud: true,
+            ..Default::default()
+        };
+        let shared = Shared::new(&test_craft(hud), &test_craft(NO_FLAGS));
+        let snap = shared.snapshot();
+        assert!(snap.craft[0].hud);
+        assert!(!snap.craft[1].hud);
+
+        shared.scene.lock().unwrap().craft[0].update_location(Location::default(), NO_FLAGS);
+        assert!(
+            !shared.snapshot().craft[0].hud,
+            "cleared flag must propagate"
+        );
+
+        shared.scene.lock().unwrap().craft[1].update_location(Location::default(), hud);
+        assert!(shared.snapshot().craft[1].hud, "set flag must propagate");
     }
 
     #[test]

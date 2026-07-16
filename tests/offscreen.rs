@@ -103,9 +103,10 @@ fn offscreen_frame_shows_grass_below_and_sky_above() {
 
     // The frame must not be a flat two-tone image: the craft add other hues.
     // Look for red-dominant pixels (the red plane) somewhere mid-frame.
+    // Widened to i32: the HUD's near-saturated green would overflow `g + 20`.
     let mut reddish = 0u32;
     for i in (0..pixels.len()).step_by(4) {
-        let (r, g, b) = (pixels[i], pixels[i + 1], pixels[i + 2]);
+        let (r, g, b) = (pixels[i] as i32, pixels[i + 1] as i32, pixels[i + 2] as i32);
         if r > g + 20 && r > b + 20 {
             reddish += 1;
         }
@@ -162,6 +163,83 @@ fn lock_beam_changes_the_frame() {
     assert!(
         redder > changed / 2,
         "changed pixels are not red-shifted ({redder}/{changed})"
+    );
+}
+
+#[test]
+fn hud_panel_changes_the_frame() {
+    // Rendering is deterministic for fixed inputs, so the only difference
+    // between these two frames is craft A's `hud` flag: every changed pixel is
+    // part of craft A's panel, which is what gives the checks below their teeth.
+    // The panel is anchored top left and inked in craft A's color, so the
+    // changed pixels must land in the left half and must be red-shifted - a
+    // panel that took craft B's corner, or craft B's ink, fails one or the
+    // other, and a flag that never reached the GPU fails the count.
+    // Skips when no GPU adapter is available.
+    let camera = Location {
+        z: 8.0,
+        ..Location::default()
+    };
+    let (w, h) = (256u32, 256u32);
+    // Both craft to the right of frame center, which leaves nothing under the
+    // top-left panel but sky and grass. The red-shift check needs that: a
+    // sunlit red plane renders redder than the panel's own ink, so a panel
+    // drawn over one pushes those pixels away from red and counts against us.
+    let a_plain = test_craft(CraftStyle::Plane, "red", 20.0);
+    let b = test_craft(CraftStyle::Rocket, "blue", 10.0);
+
+    let baseline = match sky::render_offscreen(&a_plain, &b, &camera, w, h) {
+        Ok(p) => p,
+        Err(e) if e.contains("adapter") => {
+            eprintln!("SKIPPED: no GPU adapter available ({e})");
+            return;
+        }
+        Err(e) => panic!("render_offscreen failed: {e}"),
+    };
+
+    // Same scene, but craft A raises its panel. The one field rather than a
+    // fresh `CraftFlags`: flags are replaced wholesale, not merged, so building
+    // a new struct here would quietly drop anything `test_craft` ever sets.
+    let mut a_hud = a_plain.clone();
+    a_hud.flags.hud = true;
+    let with_hud = sky::render_offscreen(&a_hud, &b, &camera, w, h).expect("second render");
+
+    let (mut changed, mut redder, mut right_half) = (0u32, 0u32, 0u32);
+    for (i, (base, panel)) in baseline
+        .chunks_exact(4)
+        .zip(with_hud.chunks_exact(4))
+        .enumerate()
+    {
+        if base[0..3] == panel[0..3] {
+            continue;
+        }
+        changed += 1;
+        // The ink is craft A's red, blended over sky and grass - both far less
+        // red than it is - so every stroke lifts the red channel.
+        if panel[0] > base[0] {
+            redder += 1;
+        }
+        if i as u32 % w >= w / 2 {
+            right_half += 1;
+        }
+    }
+    assert!(
+        changed > 200,
+        "the HUD panel changed too few pixels ({changed})"
+    );
+    assert!(
+        redder > changed * 3 / 4,
+        "changed pixels are not red-shifted ({redder}/{changed})"
+    );
+    // Craft A's corner is the top left and craft B's the top right, so left
+    // against right is the only axis that separates the two panels - and the one
+    // a swapped index gives away. The panel reaches x = 98 of 256, well clear of
+    // the midpoint. There is no matching check on y: the panel is taller than
+    // half the reference height, so it hangs a few pixels below the midline at
+    // every window size.
+    assert_eq!(
+        right_half, 0,
+        "craft A's panel drew outside its own corner ({right_half} px)"
     );
 }
 

@@ -16,6 +16,14 @@ use crate::types::{Craft, Location};
 /// Returns tightly-packed RGBA8 pixels, row-major from the top-left
 /// (`width * height * 4` bytes). The craft are drawn at their `location`
 /// fields; `camera` follows the same conventions as [`crate::Sky::render`].
+///
+/// A craft's heads-up display panel is drawn if that craft sets
+/// [`CraftFlags::hud`](crate::CraftFlags::hud), the same as in the window; with
+/// neither craft setting it the frame comes back clean. Two panel readings
+/// differ here, because a single frame has no motion behind it: airspeed is
+/// derived from movement between updates, so it reads zero, and a craft with
+/// [`CraftFlags::autobank`](crate::CraftFlags::autobank) has no turn to bank
+/// into, so its roll reads `+0.0` rather than the roll in `location`.
 pub fn render_offscreen(
     craft_a: &Craft,
     craft_b: &Craft,
@@ -72,6 +80,7 @@ pub fn render_offscreen(
         &target.create_view(&Default::default()),
         (width, height),
         &snapshot,
+        crate::config::HUD_CORNERS,
     );
 
     read_texture_rgba8(&gpu, &target, width, height)
@@ -169,7 +178,7 @@ mod tests {
                 rate_of_turn: 10.0,
             },
             name: "test".to_string(),
-            style: CraftStyle::Dart,
+            style: CraftStyle::Plane,
             color: "gray".to_string(),
             flags: CraftFlags::default(),
         }
@@ -268,6 +277,9 @@ mod tests {
             &target.create_view(&Default::default()),
             (width, height),
             &snapshot,
+            // Neither craft sets the `hud` flag, so no panel is drawn and no HUD
+            // stroke can be counted as a marker pixel.
+            crate::config::HUD_CORNERS,
         );
         let pixels = read_texture_rgba8(&gpu, &target, width, height).expect("readback");
 
@@ -284,5 +296,242 @@ mod tests {
             yellowish > 50,
             "expected yellow marker pixels, found {yellowish}"
         );
+    }
+
+    /// Renders a frame with craft B flying, and expects HUD pixels in the
+    /// anchored corner and none in the opposite one - proving the screen-space
+    /// HUD pipeline draws end to end (vertex buffer, vs_hud/fs_hud, alpha
+    /// blending over the scene), lands where it was asked to, and takes craft
+    /// B's color. Only craft B sets the `hud` flag, so the opposite-corner check
+    /// answers "did craft B's panel leak?" rather than finding craft A's - and
+    /// the flag reaching the GPU at all is what this proves end to end.
+    /// Skips when no GPU adapter is available.
+    #[test]
+    fn hud_draws_in_the_anchored_corner() {
+        let instance = GpuContext::new_instance();
+        let gpu = match GpuContext::new(&instance, None) {
+            Ok(gpu) => gpu,
+            Err(e) if e.contains("adapter") => {
+                eprintln!("SKIPPED: no GPU adapter available ({e})");
+                return;
+            }
+            Err(e) => panic!("GPU init failed: {e}"),
+        };
+
+        // The HUD takes craft B's color, so give B one that appears nowhere
+        // else: not the sky, the grass, or the gray craft A. Craft A keeps the
+        // default flags, which is to say no panel.
+        let craft = distant_craft();
+        let mut craft_b = distant_craft();
+        craft_b.color = "magenta".to_string();
+        craft_b.flags.hud = true;
+        let shared = Shared::new(&craft, &craft_b);
+        {
+            let mut scene = shared.scene.lock().unwrap();
+            scene.camera = Location {
+                z: 8.0,
+                ..Location::default()
+            };
+            // Fly craft B east so the speed tape reads a real value rather than
+            // the zero a motionless snapshot would give. Every update carries
+            // the flags forward: they are per-update, so a bare `default()` here
+            // would clear the `hud` flag B was built with and draw no panel.
+            let flags = crate::types::CraftFlags {
+                hud: true,
+                ..Default::default()
+            };
+            let t0 = std::time::Instant::now();
+            for i in 0..=20u32 {
+                scene.craft[1].update_location_at(
+                    Location {
+                        x: -2000.0 + 5.0 * i as f64,
+                        y: -2000.0,
+                        z: 120.0,
+                        ..Location::default()
+                    },
+                    flags,
+                    t0 + std::time::Duration::from_millis(100) * i,
+                );
+            }
+        }
+        let snapshot = shared.snapshot();
+        assert!(
+            snapshot.craft[1].speed_mps > 10.0,
+            "craft B should be moving"
+        );
+
+        // Big enough that the HUD's 2 px strokes stay 2 px: the panel scales
+        // with the window height, and at a small size they would thin out to
+        // faint antialiased smears no threshold could catch.
+        let (width, height) = (1280u32, 720u32);
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let samples =
+            crate::gpu::supported_sample_count(&gpu.adapter, format, crate::config::MSAA_SAMPLES);
+        let mut renderer = Renderer::new(
+            &gpu.device,
+            &gpu.queue,
+            format,
+            samples,
+            [snapshot.craft[0].style, snapshot.craft[1].style],
+        );
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sky-hud-test-target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        renderer.render_frame(
+            &target.create_view(&Default::default()),
+            (width, height),
+            &snapshot,
+            crate::config::HUD_CORNERS,
+        );
+        let pixels = read_texture_rgba8(&gpu, &target, width, height).expect("readback");
+
+        // Magenta blended at 0.85 lands near (211, 70, 190) over either the sky
+        // or the grass. Requiring red and blue high with green low separates it
+        // from every other hue in the frame.
+        let hud_like = |px: &[u8]| px[0] > 150 && px[2] > 120 && px[1] < 110;
+        let mut top_right = 0u32;
+        let mut bottom_left = 0u32;
+        for (i, px) in pixels.chunks_exact(4).enumerate() {
+            if !hud_like(px) {
+                continue;
+            }
+            let (x, y) = (i as u32 % width, i as u32 / width);
+            if x > width / 2 && y < height / 2 {
+                top_right += 1;
+            }
+            if x < width / 2 && y > height / 2 {
+                bottom_left += 1;
+            }
+        }
+        assert!(
+            top_right > 200,
+            "expected HUD pixels in the top right, found {top_right}"
+        );
+        assert_eq!(
+            bottom_left, 0,
+            "the HUD leaked into the opposite corner ({bottom_left} pixels)"
+        );
+    }
+
+    /// Renders a frame with both craft given a panel, and expects each craft's
+    /// ink in its own corner and none of it in the other's - proving the two
+    /// panels reach the screen through one vertex buffer and one draw call
+    /// without merging, which is the thing a shared vertex list could plausibly
+    /// get wrong. Skips when no GPU adapter is available.
+    #[test]
+    fn both_hud_panels_draw_in_their_own_corners() {
+        let instance = GpuContext::new_instance();
+        let gpu = match GpuContext::new(&instance, None) {
+            Ok(gpu) => gpu,
+            Err(e) if e.contains("adapter") => {
+                eprintln!("SKIPPED: no GPU adapter available ({e})");
+                return;
+            }
+            Err(e) => panic!("GPU init failed: {e}"),
+        };
+
+        // Each panel takes its own craft's color, so give the two craft colors
+        // that appear nowhere else in the frame and nowhere near each other:
+        // yellow is red and green with no blue, magenta red and blue with no
+        // green. Neither the sky nor the grass can be mistaken for either.
+        let mut craft_a = distant_craft();
+        craft_a.color = "yellow".to_string();
+        craft_a.flags.hud = true;
+        let mut craft_b = distant_craft();
+        craft_b.color = "magenta".to_string();
+        craft_b.flags.hud = true;
+        let shared = Shared::new(&craft_a, &craft_b);
+        {
+            let mut scene = shared.scene.lock().unwrap();
+            scene.camera = Location {
+                z: 8.0,
+                ..Location::default()
+            };
+        }
+        let snapshot = shared.snapshot();
+
+        // 1280x720 for the same reason as the single-panel test above: below it
+        // the 2 px strokes thin into smears no threshold catches.
+        let (width, height) = (1280u32, 720u32);
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let samples =
+            crate::gpu::supported_sample_count(&gpu.adapter, format, crate::config::MSAA_SAMPLES);
+        let mut renderer = Renderer::new(
+            &gpu.device,
+            &gpu.queue,
+            format,
+            samples,
+            [snapshot.craft[0].style, snapshot.craft[1].style],
+        );
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sky-hud-pair-test-target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        renderer.render_frame(
+            &target.create_view(&Default::default()),
+            (width, height),
+            &snapshot,
+            crate::config::HUD_CORNERS,
+        );
+        let pixels = read_texture_rgba8(&gpu, &target, width, height).expect("readback");
+
+        // Blended at 0.85 over sky or grass, yellow keeps blue far below red and
+        // green; magenta keeps green far below red and blue.
+        let yellow_like = |px: &[u8]| px[0] > 150 && px[1] > 120 && px[2] < 110;
+        let magenta_like = |px: &[u8]| px[0] > 150 && px[2] > 120 && px[1] < 110;
+        let (mut a_left, mut a_right) = (0u32, 0u32);
+        let (mut b_left, mut b_right) = (0u32, 0u32);
+        for (i, px) in pixels.chunks_exact(4).enumerate() {
+            let (x, y) = (i as u32 % width, i as u32 / width);
+            if y >= height / 2 {
+                continue;
+            }
+            let left = x < width / 2;
+            if yellow_like(px) {
+                if left {
+                    a_left += 1;
+                } else {
+                    a_right += 1;
+                }
+            }
+            if magenta_like(px) {
+                if left {
+                    b_left += 1;
+                } else {
+                    b_right += 1;
+                }
+            }
+        }
+        assert!(
+            a_left > 200,
+            "craft A's panel is missing from the top left ({a_left} px)"
+        );
+        assert!(
+            b_right > 200,
+            "craft B's panel is missing from the top right ({b_right} px)"
+        );
+        assert_eq!(a_right, 0, "craft A's ink reached craft B's corner");
+        assert_eq!(b_left, 0, "craft B's ink reached craft A's corner");
     }
 }

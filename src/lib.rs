@@ -25,6 +25,36 @@
 //! look; `W`/`S` forward/back, `A`/`D` strafe, `Q`/`E` down/up; hold Shift to
 //! move faster.
 //!
+//! ## Heads-up display
+//!
+//! A craft that sets [`CraftFlags::hud`] gets a fighter-jet style HUD panel,
+//! drawn translucently in that craft's own [`color`](Craft::color) and anchored
+//! in a corner of the window - craft A top left, craft B top right; edit
+//! `config::HUD_CORNERS` to move either panel. The flag is per craft and
+//! per-frame, so either panel can be switched on and off as the scene runs, and
+//! a craft that never sets it never gets one. The color is what says which craft
+//! a panel reports; the layout of the two is identical. Each shows scrolling
+//! airspeed and altitude tapes either side of a pitch, roll, azimuth and range
+//! readout.
+//!
+//! Altitude, pitch and azimuth come straight from the [`Location`] passed to
+//! [`Sky::update`]. Three values are worth knowing about:
+//!
+//! - **Airspeed is derived**, by differencing the craft's position across
+//!   successive [`Sky::update`] calls - there is no speed input. With no wind
+//!   model, ground speed and airspeed are the same thing here. It is smoothed,
+//!   so it lags a sharp acceleration by a few tenths of a second, and it reads
+//!   zero until the craft has moved.
+//! - **Roll is the roll that is drawn.** With [`CraftFlags::autobank`] set the
+//!   supplied roll is discarded in favor of an inferred bank, and the panel
+//!   reports that inferred value, so it always agrees with the picture.
+//! - **Range needs a lock.** A panel's range is the straight-line distance to
+//!   the other craft in meters, and it reads only while *that panel's own* craft
+//!   has [`CraftFlags::lock`] set - the lock is what nominates the other craft
+//!   as a target. So the two panels disagree when only one craft is locked on,
+//!   even though the beam between them is drawn either way. With no lock the
+//!   range reads `---`.
+//!
 //! ## Coordinate system
 //!
 //! The world is right-handed ENU: `+x` east, `+y` north, `+z` up (altitude).
@@ -43,6 +73,7 @@ mod camera;
 mod config;
 mod fly;
 mod gpu;
+mod hud;
 mod mesh;
 mod offscreen;
 mod render_thread;
@@ -116,7 +147,7 @@ impl Sky {
     /// Publishes new craft locations for the render thread's next frame.
     ///
     /// Non-blocking; the most recent values win. Each craft's [`CraftFlags`]
-    /// select per-frame visual specializers (autobank, lock) and may change
+    /// select per-frame visual specializers (autobank, lock, hud) and may change
     /// from call to call.
     ///
     /// # Errors
